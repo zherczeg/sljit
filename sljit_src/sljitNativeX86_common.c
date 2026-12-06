@@ -3334,6 +3334,8 @@ static SLJIT_INLINE sljit_s32 sljit_emit_fop1_conv_f64_from_sw(struct sljit_comp
 		srcw = 0;
 	}
 
+	// CVTSI2SD only writes the low lane: clear the register first so the conversion does not depend on its previous value
+	FAIL_IF(emit_groupf(compiler, XORPD_x_xm | EX86_PREF_66 | EX86_SSE2, dst_r, dst_r, 0));
 	FAIL_IF(emit_groupf(compiler, CVTSI2SD_x_rm | EX86_SELECT_F2_F3(op) | EX86_SSE2_OP1, dst_r, src, srcw));
 
 #if (defined SLJIT_CONFIG_X86_64 && SLJIT_CONFIG_X86_64)
