@@ -107,9 +107,9 @@ jobs:
           tar -xvf ${{ matrix.arch.toolchain.name }} -C toolchain --strip-components=1
       - name: Install qemu
         run: |
-          wget https://download.qemu.org/qemu-9.0.2.tar.xz
-          tar -xvf qemu-9.0.2.tar.xz
-          cd qemu-9.0.2
+          wget https://download.qemu.org/qemu-10.2.4.tar.xz
+          tar -xvf qemu-10.2.4.tar.xz
+          cd qemu-10.2.4
           ./configure --target-list="${{ matrix.arch.qemu.target }}"
           make -j4
       - name: Build
@@ -121,7 +121,7 @@ jobs:
           make all
       - name: Run tests
         run: |
-          ./qemu-9.0.2/build/${{ matrix.arch.qemu.name }} ./bin/sljit_test -v
+          ./qemu-10.2.4/build/${{ matrix.arch.qemu.name }} ./bin/sljit_test -v
 
   build-test-on-alpha:
     name: Build and test on alpha (${{ matrix.cpu }})
