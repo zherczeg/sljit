@@ -8086,6 +8086,7 @@ static void test69(void)
 	}
 
 	if (supported[1]) {
+		SLJIT_ASSERT(sljit_has_cpu_feature(SLJIT_HAS_SHORT_ATOMIC));
 		sljit_emit_op2(compiler, SLJIT_ADD, SLJIT_R1, 0, SLJIT_S0, 0, SLJIT_IMM, 2 * sizeof(sljit_sw));
 		label = sljit_emit_label(compiler);
 		sljit_emit_atomic_load(compiler, SLJIT_MOV_U8, SLJIT_R2, SLJIT_R1);
@@ -8103,6 +8104,7 @@ static void test69(void)
 	}
 
 	if (supported[2]) {
+		SLJIT_ASSERT(sljit_has_cpu_feature(SLJIT_HAS_SHORT_ATOMIC));
 		label = sljit_emit_label(compiler);
 		sljit_emit_op2(compiler, SLJIT_ADD, SLJIT_R0, 0, SLJIT_S0, 0, SLJIT_IMM, 5 * sizeof(sljit_sw));
 		sljit_emit_atomic_load(compiler, SLJIT_MOV32_U8, SLJIT_R0, SLJIT_R0);
@@ -8122,6 +8124,7 @@ static void test69(void)
 	}
 
 	if (supported[3]) {
+		SLJIT_ASSERT(sljit_has_cpu_feature(SLJIT_HAS_SHORT_ATOMIC));
 		label = sljit_emit_label(compiler);
 		sljit_emit_op2(compiler, SLJIT_ADD, SLJIT_R1, 0, SLJIT_S0, 0, SLJIT_IMM, 9 * sizeof(sljit_sw));
 		sljit_emit_atomic_load(compiler, SLJIT_MOV_U16, SLJIT_S2, SLJIT_R1);
@@ -8138,6 +8141,7 @@ static void test69(void)
 	}
 
 	if (supported[4]) {
+		SLJIT_ASSERT(sljit_has_cpu_feature(SLJIT_HAS_SHORT_ATOMIC));
 		sljit_emit_op2(compiler, SLJIT_ADD, SLJIT_R1, 0, SLJIT_S0, 0, SLJIT_IMM, 12 * sizeof(sljit_sw));
 		label = sljit_emit_label(compiler);
 		sljit_emit_atomic_load(compiler, SLJIT_MOV32_U16, SLJIT_R0, SLJIT_R1);

@@ -1092,10 +1092,11 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_has_cpu_feature(sljit_s32 feature_type)
 #if (defined SLJIT_CONFIG_RISCV_64 && SLJIT_CONFIG_RISCV_64)
 	case SLJIT_HAS_COPY_F64:
 #endif /* !SLJIT_CONFIG_RISCV_64 */
-	case SLJIT_HAS_ATOMIC:
-		return RISCV_HAS_ATOMIC(200) ? 1 : 0;
 	case SLJIT_HAS_MEMORY_BARRIER:
 		return 1;
+	case SLJIT_HAS_ATOMIC:
+	case SLJIT_HAS_ATOMIC_LS:
+		return RISCV_HAS_ATOMIC(200) ? 1 : 0;
 	case SLJIT_HAS_CLZ:
 	case SLJIT_HAS_CTZ:
 	case SLJIT_HAS_REV:
