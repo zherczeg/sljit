@@ -79,6 +79,7 @@ union executable_code {
 
 	sljit_f32 (SLJIT_FUNC *test_call10_f1)(sljit_sw a);
 	sljit_f64 (SLJIT_FUNC *test_call10_f2)(sljit_sw a);
+	sljit_f32 (SLJIT_FUNC *test_call10_f7)(sljit_f32 a);
 };
 typedef union executable_code executable_code;
 
