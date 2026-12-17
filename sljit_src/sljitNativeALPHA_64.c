@@ -599,6 +599,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_has_cpu_feature(sljit_s32 feature_type)
 		return 1;
 	case SLJIT_HAS_ROT:
 	case SLJIT_HAS_ATOMIC:
+	case SLJIT_HAS_ATOMIC_LS:
 	case SLJIT_HAS_SIMD:
 	default:
 		return 0;

@@ -791,6 +791,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_has_cpu_feature(sljit_s32 feature_type)
 	case SLJIT_HAS_ROT:
 	case SLJIT_HAS_PREFETCH:
 	case SLJIT_HAS_ATOMIC:
+	case SLJIT_HAS_ATOMIC_LS:
 	case SLJIT_HAS_MEMORY_BARRIER:
 		return 1;
 

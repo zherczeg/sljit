@@ -798,8 +798,14 @@ static SLJIT_INLINE sljit_uw sljit_get_generated_code_size(struct sljit_compiler
 #define SLJIT_SIMD_REGS_ARE_PAIRS	13
 /* [Not emulated] Atomic support is available. */
 #define SLJIT_HAS_ATOMIC		14
+/* [Not emulated] Some forms of short (8/16 bit) atomic instructions are available. */
+#define SLJIT_HAS_SHORT_ATOMIC		15
+/* [Not emulated] Atomic compare and swap is available. */
+#define SLJIT_HAS_ATOMIC_CAS		16
+/* [Not emulated] Atomic load-acquire and store-release. */
+#define SLJIT_HAS_ATOMIC_LS		17
 /* [Not emulated] Memory barrier support is available. */
-#define SLJIT_HAS_MEMORY_BARRIER		15
+#define SLJIT_HAS_MEMORY_BARRIER	18
 
 #if (defined SLJIT_CONFIG_X86 && SLJIT_CONFIG_X86)
 /* [Not emulated] AVX support is available on x86. */
