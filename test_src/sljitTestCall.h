@@ -1628,6 +1628,33 @@ static void test_call10(void)
 
 	FAILED(sbuf[1] != 6310.25, "test_call10 case 6 failed\n");
 
+	if (SLJIT_NUMBER_OF_SAVED_FLOAT_REGISTERS > 0) {
+		/* Next test. */
+
+		compiler = sljit_create_compiler(NULL);
+		FAILED(!compiler, "cannot create compiler\n");
+
+		sljit_emit_enter(compiler, 0, SLJIT_ARGS1(F32, F32), 0 | SLJIT_ENTER_FLOAT(1), 0 | SLJIT_ENTER_FLOAT(1), 4);
+		sljit_emit_op1(compiler, SLJIT_MOV, SLJIT_MEM1(SLJIT_SP), 0, SLJIT_IMM, 0x12345678);
+		sljit_emit_fop1(compiler, SLJIT_MOV_F32, SLJIT_FS0, 0, SLJIT_FR0, 0);
+		jump = sljit_emit_call(compiler, SLJIT_CALL_REG_ARG, SLJIT_ARGS0V());
+		sljit_emit_return(compiler, SLJIT_MOV_F32, SLJIT_FS0, 0);
+
+		sljit_set_label(jump, sljit_emit_label(compiler));
+		sljit_emit_enter(compiler, 0, SLJIT_ARGS0V(), 0 | SLJIT_ENTER_FLOAT(1), 0 | SLJIT_ENTER_FLOAT(1), 4);
+		sljit_emit_op1(compiler, SLJIT_MOV, SLJIT_MEM1(SLJIT_SP), 0, SLJIT_IMM, 0x12345678);
+		sljit_emit_fop1(compiler, SLJIT_MOV_F32, SLJIT_FR0, 0, SLJIT_MEM1(SLJIT_SP), 0);
+		sljit_emit_fop1(compiler, SLJIT_MOV_F32, SLJIT_FS0, 0, SLJIT_MEM1(SLJIT_SP), 0);
+		sljit_emit_return_void(compiler);
+
+		code.code = sljit_generate_code(compiler, 0, NULL);
+		CHECK(compiler);
+		sljit_free_compiler(compiler);
+
+		FAILED(code.test_call10_f7(68923.75) != 68923.75, "test_call10 case 7 failed\n");
+		sljit_free_code(code.code, NULL);
+	}
+
 	successful_tests++;
 }
 
