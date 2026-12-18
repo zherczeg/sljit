@@ -8456,8 +8456,8 @@ static void test69(void)
 		FAILED(buf[19] != -573621, "test69 case 27 failed\n");
 	}
 	if (supported[8]) {
-		FAILED(buf[20] != (sljit_sw)(buf + 20), "test 92 case 28 failed\n");
-		FAILED(buf[21] != (sljit_sw)buf, "test 92 case 29 failed\n");
+		FAILED(buf[20] != (sljit_sw)(buf + 20), "test92 case 28 failed\n");
+		FAILED(buf[21] != (sljit_sw)buf, "test92 case 29 failed\n");
 	}
 	if (supported[1]) {
 		FAILED(*(sljit_u8*)(buf + 22) != 240, "test69 case 30 failed\n");
@@ -10376,7 +10376,7 @@ static void test80(void)
 	FAILED(buf[20] != WCONST(0x2a964aa1b7586a8, 0x2a96479), "test80 case 21 failed\n");
 	FAILED(buf[21] != WCONST(0x7318850e471cdb28, 0x731883c0), "test80 case 22 failed\n");
 	FAILED(buf[22] != WCONST(0x2cf3d06c3f8f2223, 0x2cf3cb0f), "test80 case 23 failed\n");
-	FAILED(buf[23] != 0x660, "test 80 case 24 failed\n");
+	FAILED(buf[23] != 0x660, "test80 case 24 failed\n");
 
 	sljit_free_code(code.code, NULL);
 	successful_tests++;
