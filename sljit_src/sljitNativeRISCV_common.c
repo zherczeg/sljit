@@ -2044,7 +2044,6 @@ static SLJIT_INLINE sljit_s32 emit_single_op(struct sljit_compiler *compiler, sl
 	case SLJIT_ADD:
 		/* Overflow computation (both add and sub): overflow = src1_sign ^ src2_sign ^ result_sign ^ carry_flag */
 		is_overflow = GET_FLAG_TYPE(op) == SLJIT_OVERFLOW;
-		carry_src_r = GET_FLAG_TYPE(op) == SLJIT_CARRY;
 
 		if (flags & SRC2_IMM) {
 			if (is_overflow) {
@@ -2065,34 +2064,44 @@ static SLJIT_INLINE sljit_s32 emit_single_op(struct sljit_compiler *compiler, sl
 				else
 					FAIL_IF(push_inst(compiler, ADDI | WORD | RD(dst) | RS1(src1) | IMM_I(src2)));
 			}
+
+			if (GET_FLAG_TYPE(op) == SLJIT_CARRY)
+				FAIL_IF(push_inst(compiler, SLTUI | RD(OTHER_FLAG) | RS1(dst) | IMM_I(src2)));
 		} else {
+			is_carry = GET_FLAG_TYPE(op) == SLJIT_CARRY;
+			carry_src_r = OTHER_FLAG;
+
 			if (is_overflow)
 				FAIL_IF(push_inst(compiler, XOR | RD(EQUAL_FLAG) | RS1(src1) | RS2(src2)));
 			else if (op & SLJIT_SET_Z)
 				FAIL_IF(push_inst(compiler, ADD | WORD | RD(EQUAL_FLAG) | RS1(src1) | RS2(src2)));
 
-			if (is_overflow || carry_src_r != 0) {
-				if (src1 != dst)
+			if (is_overflow || is_carry) {
+				if (src1 == 0 || src2 == 0)
+					carry_src_r = 0;
+				else if (src1 != dst)
 					carry_src_r = (sljit_s32)src1;
 				else if (src2 != dst)
 					carry_src_r = (sljit_s32)src2;
-				else {
+				else
 					FAIL_IF(push_inst(compiler, ADDI | RD(OTHER_FLAG) | RS1(src1) | IMM_I(0)));
-					carry_src_r = OTHER_FLAG;
-				}
 			}
 
 			/* Only the zero flag is needed. */
 			if (!(flags & UNUSED_DEST) || (op & VARIABLE_FLAG_MASK))
 				FAIL_IF(emit_add(compiler, WORD, dst, src1, src2));
-		}
 
-		/* Carry is zero if a + b >= a or a + b >= b, otherwise it is 1. */
-		if (carry_src_r != 0 || (is_overflow && !(flags & SRC2_IMM))) {
-			if (flags & SRC2_IMM)
-				FAIL_IF(push_inst(compiler, SLTUI | RD(OTHER_FLAG) | RS1(dst) | IMM_I(src2)));
-			else
-				FAIL_IF(push_inst(compiler, SLTU | RD(OTHER_FLAG) | RS1(dst) | RS2(carry_src_r)));
+			/* Carry is zero if a + b >= a or a + b >= b, otherwise it is 1. */
+			if (is_overflow || is_carry) {
+				if (carry_src_r == 0) {
+					/* Adding 0 never set carry. */
+					if (!RISCV_HAS_COMPRESSED(200))
+						FAIL_IF(push_inst(compiler, ADDI | RD(OTHER_FLAG) | RS1(TMP_ZERO) | IMM_I(0)));
+					else
+						FAIL_IF(push_inst16(compiler, C_LI | C_RD(OTHER_FLAG)));
+				} else
+					FAIL_IF(push_inst(compiler, SLTU | RD(OTHER_FLAG) | RS1(dst) | RS2(carry_src_r)));
+			}
 		}
 
 		if (!is_overflow)
@@ -2115,7 +2124,8 @@ static SLJIT_INLINE sljit_s32 emit_single_op(struct sljit_compiler *compiler, sl
 		return push_inst(compiler, XOR | RD(OTHER_FLAG) | RS1(TMP_REG1) | RS2(OTHER_FLAG));
 
 	case SLJIT_ADDC:
-		carry_src_r = GET_FLAG_TYPE(op) == SLJIT_CARRY;
+		is_carry = GET_FLAG_TYPE(op) == SLJIT_CARRY;
+		carry_src_r = EQUAL_FLAG;
 
 		if (flags & SRC2_IMM) {
 			SLJIT_ASSERT(src2 != 0);
@@ -2123,43 +2133,43 @@ static SLJIT_INLINE sljit_s32 emit_single_op(struct sljit_compiler *compiler, sl
 				FAIL_IF(push_inst16(compiler, C_ADDI_W(WORD) | C_RD(dst) | C_IMM_I(src2)));
 			else
 				FAIL_IF(push_inst(compiler, ADDI | WORD | RD(dst) | RS1(src1) | IMM_I(src2)));
+
+			if (is_carry)
+				FAIL_IF(push_inst(compiler, SLTUI | RD(EQUAL_FLAG) | RS1(dst) | IMM_I(src2)));
 		} else {
-			if (carry_src_r != 0) {
-				if (src1 != dst)
+			if (is_carry) {
+				if (src1 == 0 || src2 == 0)
+					carry_src_r = 0;
+				else if (src1 != dst)
 					carry_src_r = (sljit_s32)src1;
 				else if (src2 != dst)
 					carry_src_r = (sljit_s32)src2;
-				else {
-					if (RISCV_HAS_COMPRESSED(200))
-						FAIL_IF(push_inst16(compiler, C_MV | C_RD(EQUAL_FLAG) | C_RS2(src1)));
-					else
-						FAIL_IF(push_inst(compiler, ADDI | RD(EQUAL_FLAG) | RS1(src1) | IMM_I(0)));
-					carry_src_r = EQUAL_FLAG;
-				}
+				else if (RISCV_HAS_COMPRESSED(200))
+					FAIL_IF(push_inst16(compiler, C_MV | C_RD(EQUAL_FLAG) | C_RS2(src1)));
+				else
+					FAIL_IF(push_inst(compiler, ADDI | RD(EQUAL_FLAG) | RS1(src1) | IMM_I(0)));
 			}
 
 			FAIL_IF(emit_add(compiler, WORD, dst, src1, src2));
-		}
 
-		/* Carry is zero if a + b >= a or a + b >= b, otherwise it is 1. */
-		if (carry_src_r != 0) {
-			if (flags & SRC2_IMM)
-				FAIL_IF(push_inst(compiler, SLTUI | RD(EQUAL_FLAG) | RS1(dst) | IMM_I(src2)));
-			else
+			/* Carry is zero if a + b >= a or a + b >= b, otherwise it is 1. */
+			if (is_carry && carry_src_r != 0)
 				FAIL_IF(push_inst(compiler, SLTU | RD(EQUAL_FLAG) | RS1(dst) | RS2(carry_src_r)));
 		}
 
 		if (RISCV_HAS_COMPRESSED(200) && WORD == 0)
-			FAIL_IF(push_inst16(compiler,  C_ADD | C_RD(dst) | C_RS2(OTHER_FLAG)));
+			FAIL_IF(push_inst16(compiler, C_ADD | C_RD(dst) | C_RS2(OTHER_FLAG)));
 		else
 			FAIL_IF(push_inst(compiler, ADD | WORD | RD(dst) | RS1(dst) | RS2(OTHER_FLAG)));
 
-		if (carry_src_r == 0)
+		if (!is_carry)
 			return SLJIT_SUCCESS;
 
 		/* Set ULESS_FLAG (dst == 0) && (OTHER_FLAG == 1). */
 		FAIL_IF(push_inst(compiler, SLTU | RD(OTHER_FLAG) | RS1(dst) | RS2(OTHER_FLAG)));
 		/* Set carry flag. */
+		if (carry_src_r == 0)
+			return SLJIT_SUCCESS;
 		return push_inst(compiler, OR | RD(OTHER_FLAG) | RS1(OTHER_FLAG) | RS2(EQUAL_FLAG));
 
 	case SLJIT_SUB:
