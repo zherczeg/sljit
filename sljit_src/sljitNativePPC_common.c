@@ -552,7 +552,14 @@ static void reduce_code_size(struct sljit_compiler *compiler)
 		if (!(jump->flags & JUMP_MOV_ADDR)) {
 			total_size = JUMP_MAX_SIZE - 1;
 
-			if (!(jump->flags & SLJIT_REWRITABLE_JUMP)) {
+			/* Calls with SLJIT_PASS_ENTRY_ADDR_TO_CALL always take the absolute
+			   path in detect_jump_type (they never become a direct branch), so
+			   they must reserve the maximum size here. */
+			if (!(jump->flags & SLJIT_REWRITABLE_JUMP)
+#if (defined SLJIT_PASS_ENTRY_ADDR_TO_CALL && SLJIT_PASS_ENTRY_ADDR_TO_CALL)
+					&& !(jump->flags & IS_CALL)
+#endif /* SLJIT_PASS_ENTRY_ADDR_TO_CALL */
+					) {
 				if (jump->flags & JUMP_ADDR) {
 					if (jump->u.target <= 0x01ffffff)
 						total_size = 1 - 1;
