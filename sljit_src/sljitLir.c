@@ -478,7 +478,20 @@ struct sljit_extended_label {
 
 #if (defined SLJIT_CONFIG_X86 && SLJIT_CONFIG_X86) || (defined SLJIT_CONFIG_RISCV && SLJIT_CONFIG_RISCV)
 #define SLJIT_NEEDS_COMPILER_INIT 1
+/* With C11 atomics, the flag is published with release semantics and read
+   with acquire semantics, so a thread that sees the flag also sees the
+   globals written by init_compiler(), even on weak-memory CPUs. Without
+   C11 atomics, the original plain access is kept. */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
+#include <stdatomic.h>
+static atomic_int compiler_initialized = 0;
+#define SLJIT_LOAD_COMPILER_INITIALIZED() atomic_load_explicit(&compiler_initialized, memory_order_acquire)
+#define SLJIT_STORE_COMPILER_INITIALIZED() atomic_store_explicit(&compiler_initialized, 1, memory_order_release)
+#else
 static sljit_s32 compiler_initialized = 0;
+#define SLJIT_LOAD_COMPILER_INITIALIZED() compiler_initialized
+#define SLJIT_STORE_COMPILER_INITIALIZED() (compiler_initialized = 1)
+#endif
 /* A thread safe initialization. */
 static void init_compiler(void);
 #endif /* SLJIT_CONFIG_X86 || SLJIT_CONFIG_RISCV */
@@ -579,9 +592,9 @@ SLJIT_API_FUNC_ATTRIBUTE struct sljit_compiler* sljit_create_compiler(void *allo
 #endif /* SLJIT_ARGUMENT_CHECKS || SLJIT_VERBOSE */
 
 #if (defined SLJIT_NEEDS_COMPILER_INIT && SLJIT_NEEDS_COMPILER_INIT)
-	if (!compiler_initialized) {
+	if (!SLJIT_LOAD_COMPILER_INITIALIZED()) {
 		init_compiler();
-		compiler_initialized = 1;
+		SLJIT_STORE_COMPILER_INITIALIZED();
 	}
 #endif /* SLJIT_NEEDS_COMPILER_INIT */
 
