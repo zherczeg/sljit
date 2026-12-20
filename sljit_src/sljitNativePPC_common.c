@@ -552,10 +552,29 @@ static void reduce_code_size(struct sljit_compiler *compiler)
 		if (!(jump->flags & JUMP_MOV_ADDR)) {
 			total_size = JUMP_MAX_SIZE - 1;
 
-			if (!(jump->flags & SLJIT_REWRITABLE_JUMP)) {
+#if (defined SLJIT_PASS_ENTRY_ADDR_TO_CALL && SLJIT_PASS_ENTRY_ADDR_TO_CALL) && (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
+			/* detect_jump_type always takes the absolute path (keep_address) for
+			   calls with a fixed target, so reserve exactly the size of that path. */
+			if ((jump->flags & (SLJIT_REWRITABLE_JUMP | IS_CALL | JUMP_ADDR)) == (IS_CALL | JUMP_ADDR)) {
+				if (jump->u.target < 0x80000000l)
+					total_size = 4 - 1;
+				else if (jump->u.target < 0x800000000000l)
+					total_size = 6 - 1;
+			} else
+#endif /* SLJIT_PASS_ENTRY_ADDR_TO_CALL && SLJIT_CONFIG_PPC_64 */
+
+			/* Calls to labels, and calls with SLJIT_PASS_ENTRY_ADDR_TO_CALL on
+			   other configs, keep the maximum size. */
+			if (!(jump->flags & SLJIT_REWRITABLE_JUMP)
+#if (defined SLJIT_PASS_ENTRY_ADDR_TO_CALL && SLJIT_PASS_ENTRY_ADDR_TO_CALL)
+					&& !(jump->flags & IS_CALL)
+#endif /* SLJIT_PASS_ENTRY_ADDR_TO_CALL */
+					) {
 				if (jump->flags & JUMP_ADDR) {
-					if (jump->u.target <= 0x01ffffff)
+					if (jump->u.target <= 0xffff)
 						total_size = 1 - 1;
+					else if (jump->u.target <= 0x01ffffff)
+						total_size = (jump->flags & IS_COND) ? (2 - 1) : (1 - 1);
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
 					else if (jump->u.target < 0x80000000l)
 						total_size = 4 - 1;
