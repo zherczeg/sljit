@@ -324,13 +324,8 @@ static SLJIT_INLINE sljit_ins* detect_jump_type(struct sljit_jump *jump, sljit_i
 	SLJIT_UNUSED_ARG(executable_offset);
 
 	jump->addr = jump_addr;
-#if (defined SLJIT_PASS_ENTRY_ADDR_TO_CALL && SLJIT_PASS_ENTRY_ADDR_TO_CALL) && (defined SLJIT_CONFIG_PPC_32 && SLJIT_CONFIG_PPC_32)
-	if (jump->flags & (SLJIT_REWRITABLE_JUMP | IS_CALL))
-		goto exit;
-#else
 	if (jump->flags & SLJIT_REWRITABLE_JUMP)
 		goto exit;
-#endif
 
 	if (jump->flags & JUMP_ADDR)
 		target_addr = jump->u.target;
@@ -553,6 +548,19 @@ static void reduce_code_size(struct sljit_compiler *compiler)
 			total_size = JUMP_MAX_SIZE - 1;
 
 			if (!(jump->flags & SLJIT_REWRITABLE_JUMP)) {
+#if (defined SLJIT_PASS_ENTRY_ADDR_TO_CALL && SLJIT_PASS_ENTRY_ADDR_TO_CALL) && (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
+				/* Keep this in sync with detect_jump_type(): a call must load the
+				   entry address into TMP_CALL_REG, so it cannot be a direct branch. */
+				if (jump->flags & IS_CALL) {
+					/* Only the absolute address forms are available. */
+					if (jump->flags & JUMP_ADDR) {
+						if (jump->u.target < 0x80000000l)
+							total_size = 4 - 1;
+						else if (jump->u.target < 0x800000000000l)
+							total_size = 6 - 1;
+					}
+				} else
+#endif
 				if (jump->flags & JUMP_ADDR) {
 					if (jump->u.target <= 0x01ffffff)
 						total_size = 1 - 1;
