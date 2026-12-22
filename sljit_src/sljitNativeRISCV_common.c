@@ -4349,12 +4349,19 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_mov(struct sljit_compiler *co
 	if (elem_size > 3)
 		elem_size = 3;
 
-	FAIL_IF(sljit_emit_vsetivli_size(compiler, reg_size, elem_size));
-
 	if (srcdst & SLJIT_MEM) {
+#if !(defined SLJIT_UNALIGNED && SLJIT_UNALIGNED)
+		sljit_s32 mem_align = (type >> 24) & 0x7;
+
+		if (mem_align < elem_size)
+			elem_size = mem_align;
+#endif /* !SLJIT_UNALIGNED */
+		FAIL_IF(sljit_emit_vsetivli_size(compiler, reg_size, elem_size));
 		ins = (type & SLJIT_SIMD_STORE) ? VS : VL;
 		return sljit_emit_vmem(compiler, ins | VRD(vreg), elem_size, srcdst, srcdstw);
 	}
+
+	FAIL_IF(sljit_emit_vsetivli_size(compiler, reg_size, elem_size));
 
 	if (type & SLJIT_SIMD_STORE)
 		ins = VRD(srcdst) | VRS1(vreg);
@@ -4724,11 +4731,22 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_op2(struct sljit_compiler *co
 	if (elem_size > 3)
 		elem_size = 3;
 
-	FAIL_IF(sljit_emit_vsetivli_size(compiler, reg_size, elem_size));
-
 	if (src2 & SLJIT_MEM) {
+#if !(defined SLJIT_UNALIGNED && SLJIT_UNALIGNED)
+		sljit_s32 mem_align = (type >> 24) & 0x7;
+		sljit_s32 load_elem = (mem_align < elem_size) ? mem_align : elem_size;
+
+		FAIL_IF(sljit_emit_vsetivli_size(compiler, reg_size, load_elem));
+		FAIL_IF(sljit_emit_vmem(compiler, VL | VRD(TMP_VREG1), load_elem, src2, src2w));
+		if (load_elem != elem_size)
+			FAIL_IF(sljit_emit_vsetivli_size(compiler, reg_size, elem_size));
+#else /* SLJIT_UNALIGNED */
+		FAIL_IF(sljit_emit_vsetivli_size(compiler, reg_size, elem_size));
 		FAIL_IF(sljit_emit_vmem(compiler, VL | VRD(TMP_VREG1), elem_size, src2, src2w));
+#endif /* !SLJIT_UNALIGNED */
 		src2 = TMP_VREG1;
+	} else {
+		FAIL_IF(sljit_emit_vsetivli_size(compiler, reg_size, elem_size));
 	}
 
 	if (SLJIT_SIMD_GET_OPCODE(type) != SLJIT_SIMD_OP2_SHUFFLE)
