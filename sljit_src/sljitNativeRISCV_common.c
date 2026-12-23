@@ -4049,6 +4049,93 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_select(struct sljit_compiler *comp
 
 #undef WORD
 
+static SLJIT_INLINE sljit_s32 resolve_mem_addr(struct sljit_compiler *compiler, sljit_s32 *mem_ptr, sljit_sw *memw_ptr, sljit_sw max_off)
+{
+	sljit_s32 mem = *mem_ptr;
+	sljit_sw memw = *memw_ptr;
+
+	if (SLJIT_UNLIKELY(mem & OFFS_REG_MASK)) {
+		memw &= 0x3;
+
+		if (SLJIT_UNLIKELY(memw != 0)) {
+			FAIL_IF(push_inst(compiler, SLLI | RD(TMP_REG1) | RS1(OFFS_REG(mem)) | IMM_I(memw)));
+			FAIL_IF(push_inst(compiler, ADD | RD(TMP_REG1) | RS1(TMP_REG1) | RS2(mem & REG_MASK)));
+		} else
+			FAIL_IF(push_inst(compiler, ADD | RD(TMP_REG1) | RS1(mem & REG_MASK) | RS2(OFFS_REG(mem))));
+
+		mem = TMP_REG1;
+		memw = 0;
+	} else if (memw > SIMM_MAX - max_off || memw < SIMM_MIN || !(mem & REG_MASK)) {
+		if ((mem & REG_MASK) && ((memw + 0x800) & 0xfff) <= 0xfff - max_off) {
+			FAIL_IF(load_immediate(compiler, TMP_REG1, TO_ARGW_HI(memw), TMP_REG3));
+			memw &= 0xfff;
+		} else {
+			FAIL_IF(load_immediate(compiler, TMP_REG1, memw, TMP_REG3));
+			memw = 0;
+		}
+
+		if (mem & REG_MASK)
+			FAIL_IF(push_inst(compiler, ADD | RD(TMP_REG1) | RS1(TMP_REG1) | RS2(mem & REG_MASK)));
+
+		mem = TMP_REG1;
+	} else {
+		mem &= REG_MASK;
+		memw &= 0xfff;
+	}
+
+	SLJIT_ASSERT((memw >= 0 && memw <= SIMM_MAX - max_off) || (memw > SIMM_MAX && memw <= 0xfff));
+	*mem_ptr = mem;
+	*memw_ptr = memw;
+	return SLJIT_SUCCESS;
+}
+
+#if !(defined SLJIT_UNALIGNED && SLJIT_UNALIGNED) \
+	|| !(defined SLJIT_FPU_UNALIGNED && SLJIT_FPU_UNALIGNED)
+static SLJIT_INLINE sljit_s32 get_mem_chunk_unit(sljit_s32 type, sljit_s32 size)
+{
+	if (type & SLJIT_MEM_UNALIGNED)
+		return 1;
+	if (type & SLJIT_MEM_ALIGNED_16)
+		return size >= 2 ? 2 : 1;
+	if (type & SLJIT_MEM_ALIGNED_32)
+		return size >= 4 ? 4 : size;
+	return size;
+}
+
+/* Synthesize an unaligned load or store from naturally aligned chunks.
+   Uses TMP_REG2 (accumulator) and TMP_REG3 (chunk/shift scratch); preserves base. */
+static SLJIT_INLINE sljit_s32 emit_unaligned_chunks(struct sljit_compiler *compiler,
+	sljit_s32 is_store, sljit_s32 is_signed, sljit_s32 reg,
+	sljit_s32 base, sljit_sw offset, sljit_s32 size, sljit_s32 unit)
+{
+	sljit_s32 count = size / unit;
+	sljit_s32 unit_flags = (unit == 1) ? BYTE_DATA : ((unit == 2) ? HALF_DATA : INT_DATA);
+	sljit_s32 shift_bits = unit << 3;
+	sljit_s32 i;
+
+	/* Each 32-bit half of an RV32 double can be a single aligned word. */
+	SLJIT_ASSERT(count >= 1 && (size % unit) == 0);
+
+	if (is_store) {
+		FAIL_IF(push_mem_inst(compiler, unit_flags, reg, base, offset));
+		for (i = 1; i < count; i++) {
+			FAIL_IF(push_inst(compiler, SRLI | RD(TMP_REG3) | RS1(reg) | IMM_I((sljit_ins)(i * shift_bits))));
+			FAIL_IF(push_mem_inst(compiler, unit_flags, TMP_REG3, base, (offset + i * unit) & 0xfff));
+		}
+		return SLJIT_SUCCESS;
+	}
+
+	FAIL_IF(push_mem_inst(compiler, unit_flags | LOAD_DATA | (is_signed ? SIGNED_DATA : 0),
+		count == 1 ? reg : TMP_REG2, base, (offset + (count - 1) * unit) & 0xfff));
+	for (i = count - 2; i >= 0; i--) {
+		FAIL_IF(push_inst(compiler, SLLI | RD(TMP_REG2) | RS1(TMP_REG2) | IMM_I((sljit_ins)shift_bits)));
+		FAIL_IF(push_mem_inst(compiler, unit_flags | LOAD_DATA, TMP_REG3, base, (offset + i * unit) & 0xfff));
+		FAIL_IF(push_inst(compiler, OR | RD(i == 0 ? reg : TMP_REG2) | RS1(TMP_REG2) | RS2(TMP_REG3)));
+	}
+	return SLJIT_SUCCESS;
+}
+#endif
+
 SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_fselect(struct sljit_compiler *compiler, sljit_s32 type,
 	sljit_s32 dst_freg,
 	sljit_s32 src1, sljit_sw src1w,
@@ -4098,43 +4185,74 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem(struct sljit_compiler *compile
 	sljit_s32 mem, sljit_sw memw)
 {
 	sljit_s32 flags;
+#if !(defined SLJIT_UNALIGNED && SLJIT_UNALIGNED)
+	sljit_s32 op, size, unit, is_store, is_signed;
+#endif /* !SLJIT_UNALIGNED */
 
 	CHECK_ERROR();
 	CHECK(check_sljit_emit_mem(compiler, type, reg, mem, memw));
 
+#if (defined SLJIT_UNALIGNED && SLJIT_UNALIGNED)
 	if (!(reg & REG_PAIR_MASK))
 		return sljit_emit_mem_unaligned(compiler, type, reg, mem, memw);
+#else /* !SLJIT_UNALIGNED */
+	if (!(reg & REG_PAIR_MASK)) {
+		op = type & 0xff;
+		is_store = (type & SLJIT_MEM_STORE) != 0;
+		is_signed = 0;
 
-	if (SLJIT_UNLIKELY(mem & OFFS_REG_MASK)) {
-		memw &= 0x3;
-
-		if (SLJIT_UNLIKELY(memw != 0)) {
-			FAIL_IF(push_inst(compiler, SLLI | RD(TMP_REG1) | RS1(OFFS_REG(mem)) | IMM_I(memw)));
-			FAIL_IF(push_inst(compiler, ADD | RD(TMP_REG1) | RS1(TMP_REG1) | RS2(mem & REG_MASK)));
-		} else
-			FAIL_IF(push_inst(compiler, ADD | RD(TMP_REG1) | RS1(mem & REG_MASK) | RS2(OFFS_REG(mem))));
-
-		mem = TMP_REG1;
-		memw = 0;
-	} else if (memw > SIMM_MAX - SSIZE_OF(sw) || memw < SIMM_MIN) {
-		if (((memw + 0x800) & 0xfff) <= 0xfff - SSIZE_OF(sw)) {
-			FAIL_IF(load_immediate(compiler, TMP_REG1, TO_ARGW_HI(memw), TMP_REG3));
-			memw &= 0xfff;
-		} else {
-			FAIL_IF(load_immediate(compiler, TMP_REG1, memw, TMP_REG3));
-			memw = 0;
+		switch (op) {
+		case SLJIT_MOV_U8:
+		case SLJIT_MOV_S8:
+			size = 1;
+			break;
+		case SLJIT_MOV_U16:
+			size = 2;
+			break;
+		case SLJIT_MOV_S16:
+			size = 2;
+			is_signed = 1;
+			break;
+		case SLJIT_MOV_U32:
+			size = 4;
+			break;
+		case SLJIT_MOV_S32:
+		case SLJIT_MOV32:
+			size = 4;
+			is_signed = 1;
+			break;
+		default: /* SLJIT_MOV, SLJIT_MOV_P */
+			size = SSIZE_OF(sw);
+			break;
 		}
 
-		if (mem & REG_MASK)
-			FAIL_IF(push_inst(compiler, ADD | RD(TMP_REG1) | RS1(TMP_REG1) | RS2(mem & REG_MASK)));
+		unit = get_mem_chunk_unit(type, size);
+		if (unit >= size)
+			return sljit_emit_mem_unaligned(compiler, type, reg, mem, memw);
 
-		mem = TMP_REG1;
-	} else {
-		mem &= REG_MASK;
-		memw &= 0xfff;
+		ADJUST_LOCAL_OFFSET(mem, memw);
+		FAIL_IF(resolve_mem_addr(compiler, &mem, &memw, size - unit));
+		return emit_unaligned_chunks(compiler, is_store, is_signed, reg, mem, memw, size, unit);
 	}
 
-	SLJIT_ASSERT((memw >= 0 && memw <= SIMM_MAX - SSIZE_OF(sw)) || (memw > SIMM_MAX && memw <= 0xfff));
+	if (type & (SLJIT_MEM_UNALIGNED | SLJIT_MEM_ALIGNED_16 | SLJIT_MEM_ALIGNED_32)) {
+		unit = get_mem_chunk_unit(type, SSIZE_OF(sw));
+		if (unit < SSIZE_OF(sw)) {
+			is_store = (type & SLJIT_MEM_STORE) != 0;
+			ADJUST_LOCAL_OFFSET(mem, memw);
+			FAIL_IF(resolve_mem_addr(compiler, &mem, &memw, 2 * SSIZE_OF(sw) - unit));
+			if (!is_store && mem == REG_PAIR_FIRST(reg)) {
+				FAIL_IF(emit_unaligned_chunks(compiler, 0, 0, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw), unit));
+				return emit_unaligned_chunks(compiler, 0, 0, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw), unit);
+			}
+			FAIL_IF(emit_unaligned_chunks(compiler, is_store, 0, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw), unit));
+			return emit_unaligned_chunks(compiler, is_store, 0, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw), unit);
+		}
+	}
+#endif /* SLJIT_UNALIGNED */
+
+	ADJUST_LOCAL_OFFSET(mem, memw);
+	FAIL_IF(resolve_mem_addr(compiler, &mem, &memw, SSIZE_OF(sw)));
 
 	if (!(type & SLJIT_MEM_STORE) && mem == REG_PAIR_FIRST(reg)) {
 		FAIL_IF(push_mem_inst(compiler, WORD_DATA | LOAD_DATA, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff));
