@@ -2718,5 +2718,68 @@ static void test_simd11(void)
 	successful_tests++;
 }
 
+static void test_simd12(void)
+{
+	/* Test that no instructions are emitted when SLJIT_SIMD_TEST is passed. */
+	struct sljit_compiler* compiler;
+	sljit_s32 options = 0;
+	sljit_s32 reg_size, elem_size, type;
+	sljit_uw size;
+
+	if (verbose)
+		printf("Run test_simd12\n");
+
+	SIMD_RUN_START
+
+	compiler = sljit_create_compiler(NULL);
+	FAILED(!compiler, "cannot create compiler\n");
+
+	/* To support SLJIT_SIMD_REGS_ARE_PAIRS (e.g. armv7) round up to an even number of VRs. */
+	sljit_emit_enter(compiler, options, SLJIT_ARGS1V(P), 2 | SLJIT_ENTER_VECTOR(4), 1, 0);
+	size = compiler->size;
+
+	/* From SLJIT_SIMD_REG_64 to SLJIT_SIMD_REG_512, both supported and unsupported forms. */
+	for (reg_size = 3; reg_size <= 6; reg_size++) {
+		/* From SLJIT_SIMD_ELEM_8 to SLJIT_SIMD_ELEM_64. */
+		for (elem_size = 0; elem_size <= 3 && elem_size < reg_size; elem_size++) {
+			type = SLJIT_SIMD_TEST | (reg_size << 12) | (elem_size << 18);
+
+			sljit_emit_simd_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 0);
+			sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 0);
+			FAILED(compiler->size != size, "test_simd12 case 1 failed\n");
+
+			sljit_emit_simd_replicate(compiler, type, SLJIT_VR0, SLJIT_R0, 0);
+			FAILED(compiler->size != size, "test_simd12 case 2 failed\n");
+
+			sljit_emit_simd_lane_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR0, 1, SLJIT_R0, 0);
+			sljit_emit_simd_lane_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, 1, SLJIT_R0, 0);
+			FAILED(compiler->size != size, "test_simd12 case 3 failed\n");
+
+			sljit_emit_simd_lane_replicate(compiler, type, SLJIT_VR0, SLJIT_VR1, 1);
+			FAILED(compiler->size != size, "test_simd12 case 4 failed\n");
+
+			if (elem_size < 3 && elem_size + 1 < reg_size) {
+				/* The target element size is twice as large as the source. */
+				sljit_emit_simd_extend(compiler, type | ((elem_size + 1) << 24), SLJIT_VR0, SLJIT_VR1, 0);
+				FAILED(compiler->size != size, "test_simd12 case 5 failed\n");
+			}
+
+			sljit_emit_simd_sign(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, SLJIT_R0, 0);
+			sljit_emit_simd_sign(compiler, SLJIT_SIMD_STORE | type | SLJIT_32, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 0);
+			FAILED(compiler->size != size, "test_simd12 case 6 failed\n");
+
+			sljit_emit_simd_op2(compiler, SLJIT_SIMD_OP2_AND | type, SLJIT_VR0, SLJIT_VR1, SLJIT_VR2, 0);
+			FAILED(compiler->size != size, "test_simd12 case 7 failed\n");
+		}
+	}
+
+	FAILED(sljit_get_compiler_error(compiler) != SLJIT_SUCCESS, "test_simd12 case 8 failed\n");
+	sljit_free_compiler(compiler);
+
+	SIMD_RUN_END
+
+	successful_tests++;
+}
+
 #undef SIMD_RUN_START
 #undef SIMD_RUN_END
