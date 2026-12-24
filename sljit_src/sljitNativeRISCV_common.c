@@ -4057,13 +4057,15 @@ static SLJIT_INLINE sljit_s32 resolve_mem_addr(struct sljit_compiler *compiler, 
 	if (SLJIT_UNLIKELY(mem & OFFS_REG_MASK)) {
 		memw &= 0x3;
 
-		if (RISCV_HAS_BITMANIP_A(93) && memw != 0) {
-			sljit_ins ins = memw == 1 ? SH1ADD : (memw == 2 ? SH2ADD : SH3ADD);
+		if (SLJIT_UNLIKELY(memw != 0)) {
+			if (RISCV_HAS_BITMANIP_A(93)) {
+				sljit_ins ins = memw == 1 ? SH1ADD : (memw == 2 ? SH2ADD : SH3ADD);
 
-			FAIL_IF(push_inst(compiler, ins | RD(TMP_REG1) | RS1(OFFS_REG(mem)) | RS2(mem & REG_MASK)));
-		} else if (SLJIT_UNLIKELY(memw != 0)) {
-			FAIL_IF(push_inst(compiler, SLLI | RD(TMP_REG1) | RS1(OFFS_REG(mem)) | IMM_I(memw)));
-			FAIL_IF(push_inst(compiler, ADD | RD(TMP_REG1) | RS1(TMP_REG1) | RS2(mem & REG_MASK)));
+				FAIL_IF(push_inst(compiler, ins | RD(TMP_REG1) | RS1(OFFS_REG(mem)) | RS2(mem & REG_MASK)));
+			} else {
+				FAIL_IF(push_inst(compiler, SLLI | RD(TMP_REG1) | RS1(OFFS_REG(mem)) | IMM_I(memw)));
+				FAIL_IF(push_inst(compiler, ADD | RD(TMP_REG1) | RS1(TMP_REG1) | RS2(mem & REG_MASK)));
+			}
 		} else
 			FAIL_IF(push_inst(compiler, ADD | RD(TMP_REG1) | RS1(mem & REG_MASK) | RS2(OFFS_REG(mem))));
 
