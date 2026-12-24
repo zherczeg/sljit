@@ -4074,6 +4074,7 @@ static SLJIT_INLINE sljit_s32 resolve_mem_addr(struct sljit_compiler *compiler, 
 	} else if (memw > SIMM_MAX - max_off || memw < SIMM_MIN || !(mem & REG_MASK)) {
 		if ((mem & REG_MASK) && ((memw + 0x800) & 0xfff) <= 0xfff - max_off) {
 			FAIL_IF(load_immediate(compiler, TMP_REG1, TO_ARGW_HI(memw), TMP_REG3));
+			memw = ((memw + 0x800) & 0xfff) - 0x800;
 		} else {
 			FAIL_IF(load_immediate(compiler, TMP_REG1, memw, TMP_REG3));
 			memw = 0;
@@ -4086,39 +4087,29 @@ static SLJIT_INLINE sljit_s32 resolve_mem_addr(struct sljit_compiler *compiler, 
 	} else
 		mem &= REG_MASK;
 
+	SLJIT_ASSERT(memw >= SIMM_MIN && memw <= SIMM_MAX - max_off);
 	*mem_ptr = mem;
 	*memw_ptr = memw & 0xfff;
-	SLJIT_ASSERT(*memw_ptr <= SIMM_MAX - max_off || *memw_ptr > SIMM_MAX);
 	return SLJIT_SUCCESS;
 }
 
 #if !(defined SLJIT_UNALIGNED && SLJIT_UNALIGNED) \
 	|| !(defined SLJIT_FPU_UNALIGNED && SLJIT_FPU_UNALIGNED)
-static SLJIT_INLINE sljit_s32 get_mem_chunk_unit(sljit_s32 type, sljit_s32 size)
-{
-	if (type & SLJIT_MEM_UNALIGNED)
-		return 1;
-	if (type & SLJIT_MEM_ALIGNED_16)
-		return size >= 2 ? 2 : 1;
-	if (type & SLJIT_MEM_ALIGNED_32)
-		return size >= 4 ? 4 : size;
-	return size;
-}
-
 /* Synthesize an unaligned load or store from naturally aligned chunks.
    Uses TMP_REG2 (accumulator) and TMP_REG3 (chunk/shift scratch); preserves base. */
 static SLJIT_INLINE sljit_s32 emit_unaligned_chunks(struct sljit_compiler *compiler,
 	sljit_s32 type, sljit_s32 reg, sljit_s32 base, sljit_sw offset, sljit_s32 size)
 {
 	sljit_s32 op = type & 0xff;
-	sljit_s32 unit = get_mem_chunk_unit(type, size);
+	sljit_s32 unit = (type & SLJIT_MEM_UNALIGNED) ? 1
+		: ((type & SLJIT_MEM_ALIGNED_16) ? 2 : 4);
 	sljit_s32 count = size / unit;
 	sljit_s32 unit_flags = (unit == 1) ? BYTE_DATA : ((unit == 2) ? HALF_DATA : INT_DATA);
 	sljit_s32 shift_bits = unit << 3;
 	sljit_s32 i;
 
 	/* Each 32-bit half of an RV32 double can be a single aligned word. */
-	SLJIT_ASSERT(count >= 1 && (size % unit) == 0);
+	SLJIT_ASSERT(unit <= size && count >= 1 && (size % unit) == 0);
 
 	if (type & SLJIT_MEM_STORE) {
 		FAIL_IF(push_mem_inst(compiler, unit_flags, reg, base, offset));
@@ -4141,7 +4132,7 @@ static SLJIT_INLINE sljit_s32 emit_unaligned_chunks(struct sljit_compiler *compi
 	}
 	return SLJIT_SUCCESS;
 }
-#endif
+#endif /* !SLJIT_UNALIGNED || !SLJIT_FPU_UNALIGNED */
 
 SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_fselect(struct sljit_compiler *compiler, sljit_s32 type,
 	sljit_s32 dst_freg,
@@ -4212,11 +4203,11 @@ static SLJIT_INLINE sljit_s32 emit_unaligned_integer(struct sljit_compiler *comp
 		FAIL_IF(push_inst(compiler, SLL | RD(reg) | RS1(reg) | RS2(TMP_REG3)));
 		return push_inst(compiler, OR | RD(reg) | RS1(TMP_REG2) | RS2(reg));
 	}
-#endif
+#endif /* SLJIT_CONFIG_RISCV_64 */
 
 	return emit_unaligned_chunks(compiler, type, reg, base, offset, size);
 }
-#endif
+#endif /* !SLJIT_UNALIGNED */
 
 SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem(struct sljit_compiler *compiler, sljit_s32 type,
 	sljit_s32 reg,
@@ -4234,6 +4225,15 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem(struct sljit_compiler *compile
 	if (!(reg & REG_PAIR_MASK))
 		return sljit_emit_mem_unaligned(compiler, type, reg, mem, memw);
 #else /* !SLJIT_UNALIGNED */
+	if (type & SLJIT_MEM_UNALIGNED)
+		unit = 1;
+	else if (type & SLJIT_MEM_ALIGNED_16)
+		unit = 2;
+	else if (type & SLJIT_MEM_ALIGNED_32)
+		unit = 4;
+	else
+		unit = SSIZE_OF(sw);
+
 	if (!(reg & REG_PAIR_MASK)) {
 		switch (type & 0xff) {
 		case SLJIT_MOV_U8:
@@ -4249,12 +4249,12 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem(struct sljit_compiler *compile
 		case SLJIT_MOV32:
 			size = 4;
 			break;
-		default: /* SLJIT_MOV, SLJIT_MOV_P */
+		default:
+			SLJIT_ASSERT((type & 0xff) == SLJIT_MOV || (type & 0xff) == SLJIT_MOV_P);
 			size = SSIZE_OF(sw);
 			break;
 		}
 
-		unit = get_mem_chunk_unit(type, size);
 		if (unit >= size)
 			return sljit_emit_mem_unaligned(compiler, type, reg, mem, memw);
 
@@ -4263,18 +4263,15 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem(struct sljit_compiler *compile
 		return emit_unaligned_integer(compiler, type, reg, mem, memw, size);
 	}
 
-	if (type & (SLJIT_MEM_UNALIGNED | SLJIT_MEM_ALIGNED_16 | SLJIT_MEM_ALIGNED_32)) {
-		unit = get_mem_chunk_unit(type, SSIZE_OF(sw));
-		if (unit < SSIZE_OF(sw)) {
-			ADJUST_LOCAL_OFFSET(mem, memw);
-			FAIL_IF(resolve_mem_addr(compiler, &mem, &memw, 2 * SSIZE_OF(sw) - unit));
-			if (!(type & SLJIT_MEM_STORE) && mem == REG_PAIR_FIRST(reg)) {
-				FAIL_IF(emit_unaligned_integer(compiler, type, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw)));
-				return emit_unaligned_integer(compiler, type, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw));
-			}
-			FAIL_IF(emit_unaligned_integer(compiler, type, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw)));
-			return emit_unaligned_integer(compiler, type, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw));
+	if (unit < SSIZE_OF(sw)) {
+		ADJUST_LOCAL_OFFSET(mem, memw);
+		FAIL_IF(resolve_mem_addr(compiler, &mem, &memw, 2 * SSIZE_OF(sw) - unit));
+		if (!(type & SLJIT_MEM_STORE) && mem == REG_PAIR_FIRST(reg)) {
+			FAIL_IF(emit_unaligned_integer(compiler, type, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw)));
+			return emit_unaligned_integer(compiler, type, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw));
 		}
+		FAIL_IF(emit_unaligned_integer(compiler, type, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw)));
+		return emit_unaligned_integer(compiler, type, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw));
 	}
 #endif /* SLJIT_UNALIGNED */
 
