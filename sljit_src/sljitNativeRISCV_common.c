@@ -4185,6 +4185,37 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_fselect(struct sljit_compiler *com
 #undef FLOAT_DATA
 #undef FMT
 
+#if !(defined SLJIT_UNALIGNED && SLJIT_UNALIGNED)
+static SLJIT_INLINE sljit_s32 emit_unaligned_integer(struct sljit_compiler *compiler,
+	sljit_s32 type, sljit_s32 reg, sljit_s32 base, sljit_sw offset, sljit_s32 size)
+{
+#if (defined SLJIT_CONFIG_RISCV_64 && SLJIT_CONFIG_RISCV_64)
+	if (size == 8 && (type & SLJIT_MEM_UNALIGNED) && !(type & SLJIT_MEM_STORE)) {
+		/* Load the words containing the first and last bytes. For an
+		   aligned address both loads use the same word and both shifts
+		   are zero, since RV64 uses only the low six shift bits. */
+		if (offset != 0 || base == reg) {
+			FAIL_IF(push_inst(compiler, ADDI | RD(TMP_REG3) | RS1(base) | IMM_I(offset)));
+			base = TMP_REG3;
+		}
+
+		FAIL_IF(push_inst(compiler, ANDI | RD(TMP_REG2) | RS1(base) | IMM_I(-8)));
+		FAIL_IF(push_mem_inst(compiler, WORD_DATA | LOAD_DATA, TMP_REG2, TMP_REG2, 0));
+		FAIL_IF(push_inst(compiler, ADDI | RD(reg) | RS1(base) | IMM_I(7)));
+		FAIL_IF(push_inst(compiler, ANDI | RD(reg) | RS1(reg) | IMM_I(-8)));
+		FAIL_IF(push_mem_inst(compiler, WORD_DATA | LOAD_DATA, reg, reg, 0));
+		FAIL_IF(push_inst(compiler, SLLI | RD(TMP_REG3) | RS1(base) | IMM_I(3)));
+		FAIL_IF(push_inst(compiler, SRL | RD(TMP_REG2) | RS1(TMP_REG2) | RS2(TMP_REG3)));
+		FAIL_IF(push_inst(compiler, SUB | RD(TMP_REG3) | RS1(TMP_ZERO) | RS2(TMP_REG3)));
+		FAIL_IF(push_inst(compiler, SLL | RD(reg) | RS1(reg) | RS2(TMP_REG3)));
+		return push_inst(compiler, OR | RD(reg) | RS1(TMP_REG2) | RS2(reg));
+	}
+#endif
+
+	return emit_unaligned_chunks(compiler, type, reg, base, offset, size);
+}
+#endif
+
 SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem(struct sljit_compiler *compiler, sljit_s32 type,
 	sljit_s32 reg,
 	sljit_s32 mem, sljit_sw memw)
@@ -4227,7 +4258,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem(struct sljit_compiler *compile
 
 		ADJUST_LOCAL_OFFSET(mem, memw);
 		FAIL_IF(resolve_mem_addr(compiler, &mem, &memw, size - unit));
-		return emit_unaligned_chunks(compiler, type, reg, mem, memw, size);
+		return emit_unaligned_integer(compiler, type, reg, mem, memw, size);
 	}
 
 	if (type & (SLJIT_MEM_UNALIGNED | SLJIT_MEM_ALIGNED_16 | SLJIT_MEM_ALIGNED_32)) {
@@ -4236,11 +4267,11 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem(struct sljit_compiler *compile
 			ADJUST_LOCAL_OFFSET(mem, memw);
 			FAIL_IF(resolve_mem_addr(compiler, &mem, &memw, 2 * SSIZE_OF(sw) - unit));
 			if (!(type & SLJIT_MEM_STORE) && mem == REG_PAIR_FIRST(reg)) {
-				FAIL_IF(emit_unaligned_chunks(compiler, type, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw)));
-				return emit_unaligned_chunks(compiler, type, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw));
+				FAIL_IF(emit_unaligned_integer(compiler, type, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw)));
+				return emit_unaligned_integer(compiler, type, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw));
 			}
-			FAIL_IF(emit_unaligned_chunks(compiler, type, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw)));
-			return emit_unaligned_chunks(compiler, type, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw));
+			FAIL_IF(emit_unaligned_integer(compiler, type, REG_PAIR_FIRST(reg), mem, memw, SSIZE_OF(sw)));
+			return emit_unaligned_integer(compiler, type, REG_PAIR_SECOND(reg), mem, (memw + SSIZE_OF(sw)) & 0xfff, SSIZE_OF(sw));
 		}
 	}
 #endif /* SLJIT_UNALIGNED */
