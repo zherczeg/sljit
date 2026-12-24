@@ -4648,6 +4648,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_sign(struct sljit_compiler *c
 	sljit_s32 reg_size = SLJIT_SIMD_GET_REG_SIZE(type);
 	sljit_s32 elem_size = SLJIT_SIMD_GET_ELEM_SIZE(type);
 	sljit_s32 dst_r = FAST_IS_REG(dst) ? dst : TMP_REG2;
+	sljit_s32 lanes;
 
 	CHECK_ERROR();
 	CHECK(check_sljit_emit_simd_sign(compiler, type, vreg, dst, dstw));
@@ -4660,12 +4661,25 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_sign(struct sljit_compiler *c
 	if (((type & SLJIT_SIMD_FLOAT) && elem_size < 2) || elem_size > 3)
 		return SLJIT_ERR_UNSUPPORTED;
 
+	lanes = 1 << (reg_size - elem_size);
+
 	FAIL_IF(sljit_emit_vsetivli(compiler, type, 0));
-	FAIL_IF(push_inst(compiler, VMV_VI | VRD(TMP_VREG1) | (0x0 << 15)));
 	FAIL_IF(push_inst(compiler, VMSLE_VI | VRD(TMP_VREG1) | (0x1f << 15) | VRS2(vreg)));
 
-	FAIL_IF(sljit_emit_vsetivli_size(compiler, 2, 2));
+	if (lanes > (8 << elem_size))
+		FAIL_IF(sljit_emit_vsetivli_size(compiler, 2, 2));
 	FAIL_IF(push_inst(compiler, VMV_XS | RD(dst_r) | VRS2(TMP_VREG1)));
+
+	if (lanes <= 8)
+		FAIL_IF(push_inst(compiler, ANDI | RD(dst_r) | RS1(dst_r) | IMM_I((1 << lanes) - 1)));
+	else if (lanes == 16 && RISCV_HAS_BITMANIP_B(93))
+		FAIL_IF(push_inst(compiler, ZEXTH | RD(dst_r) | RS1(dst_r)));
+	else if (lanes < (sljit_s32)(SSIZE_OF(sw) << 3)) {
+		sljit_s32 shift = (sljit_s32)(SSIZE_OF(sw) << 3) - lanes;
+
+		FAIL_IF(push_inst(compiler, SLLI | RD(dst_r) | RS1(dst_r) | IMM_I((sljit_ins)shift)));
+		FAIL_IF(push_inst(compiler, SRLI | RD(dst_r) | RS1(dst_r) | IMM_I((sljit_ins)shift)));
+	}
 
 	if (dst & SLJIT_MEM)
 		return emit_op_mem(compiler, (type & SLJIT_32) ? INT_DATA : WORD_DATA, dst_r, dst, dstw);
