@@ -1173,16 +1173,15 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_has_cpu_feature(sljit_s32 feature_type)
 		return 1;
 #endif /* SLJIT_IS_FPU_AVAILABLE */
 	case SLJIT_HAS_SIMD:
-#if (defined SLJIT_CONFIG_ARM_V6 && SLJIT_CONFIG_ARM_V6)
+#if !(defined SLJIT_DETECT_NEON && SLJIT_DETECT_NEON)
 		return 0;
-#else
-#ifdef SLJIT_IS_FPU_AVAILABLE
+#elif defined SLJIT_IS_FPU_AVAILABLE
 		return (SLJIT_IS_FPU_AVAILABLE) != 0;
 #else
-		/* Available by default. */
-		return 1;
-#endif /* SLJIT_IS_FPU_AVAILABLE */
-#endif /* SLJIT_CONFIG_ARM_V6 */
+		if (cpu_feature_list == 0)
+			get_cpu_features();
+		return (cpu_feature_list & CPU_FEATURE_NEON) != 0;
+#endif /* SLJIT_DETECT_NEON */
 
 	case SLJIT_SIMD_REGS_ARE_PAIRS:
 	case SLJIT_HAS_CLZ:
