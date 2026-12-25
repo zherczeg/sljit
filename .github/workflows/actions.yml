@@ -23,6 +23,17 @@ jobs:
               target: arm-linux-user
               name: qemu-arm
             expect: with simd
+          - name: armt2 without neon
+            toolchain:
+              url: https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2024.05-1.tar.xz
+              name: armv7-eabihf--glibc--stable-2024.05-1.tar.xz
+              CC: arm-buildroot-linux-gnueabihf-gcc-13.3.0.br_real
+              CFLAGS: -mthumb
+            qemu:
+              target: arm-linux-user
+              name: qemu-arm
+              cpu: cortex-r5f
+            expect: with fpu
           - name: armv6t2
             toolchain:
               url: https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2024.05-1.tar.xz
@@ -133,8 +144,9 @@ jobs:
       - name: Run tests
         env:
           EXPECT: ${{ matrix.arch.expect }}
+          CPU: ${{ matrix.arch.qemu.cpu }}
         run: |
-          ./qemu-10.2.4/build/${{ matrix.arch.qemu.name }} ./bin/sljit_test -v | tee test.log
+          ./qemu-10.2.4/build/${{ matrix.arch.qemu.name }} ${CPU:+-cpu "$CPU"} ./bin/sljit_test -v | tee test.log
           test "${PIPESTATUS[0]}" -eq 0
           if [ -n "$EXPECT" ]; then
             grep -qF "($EXPECT)" test.log
