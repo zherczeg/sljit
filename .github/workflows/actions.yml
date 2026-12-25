@@ -22,6 +22,17 @@ jobs:
             qemu:
               target: arm-linux-user
               name: qemu-arm
+            expect: with simd
+          - name: armv6t2
+            toolchain:
+              url: https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2024.05-1.tar.xz
+              name: armv7-eabihf--glibc--stable-2024.05-1.tar.xz
+              CC: arm-buildroot-linux-gnueabihf-gcc-13.3.0.br_real
+              CFLAGS: -march=armv6t2 -mthumb -mfpu=vfp -DSLJIT_IS_FPU_AVAILABLE=1
+            qemu:
+              target: arm-linux-user
+              name: qemu-arm
+            expect: with fpu
           - name: armv7
             toolchain:
               url: https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2024.05-1.tar.xz
@@ -120,8 +131,14 @@ jobs:
         run: |
           make all
       - name: Run tests
+        env:
+          EXPECT: ${{ matrix.arch.expect }}
         run: |
-          ./qemu-10.2.4/build/${{ matrix.arch.qemu.name }} ./bin/sljit_test -v
+          ./qemu-10.2.4/build/${{ matrix.arch.qemu.name }} ./bin/sljit_test -v | tee test.log
+          test "${PIPESTATUS[0]}" -eq 0
+          if [ -n "$EXPECT" ]; then
+            grep -qF "($EXPECT)" test.log
+          fi
 
   build-test-on-alpha:
     name: Build and test on alpha (${{ matrix.cpu }})
