@@ -2801,5 +2801,332 @@ static void test_simd12(void)
 	successful_tests++;
 }
 
+static void simd_put_elem(sljit_u8* buf, sljit_s32 elem_size, sljit_uw value)
+{
+	switch (elem_size) {
+	case 0:
+		*buf = (sljit_u8)value;
+		break;
+	case 1:
+		*(sljit_u16*)buf = (sljit_u16)value;
+		break;
+	case 2:
+		*(sljit_u32*)buf = (sljit_u32)value;
+		break;
+	default:
+		*(sljit_uw*)buf = value;
+		break;
+	}
+}
+
+static sljit_uw simd_get_elem(sljit_u8* buf, sljit_s32 elem_size)
+{
+	switch (elem_size) {
+	case 0:
+		return *buf;
+	case 1:
+		return *(sljit_u16*)buf;
+	case 2:
+		return *(sljit_u32*)buf;
+	default:
+		return *(sljit_uw*)buf;
+	}
+}
+
+static void test_simd13(void)
+{
+	/* Test accessing every lane of all supported register sizes. */
+	executable_code code;
+	struct sljit_compiler* compiler;
+	sljit_s32 options = 0;
+	sljit_s32 reg_size, elem_size, lane, lanes, length, offs, type, i;
+	sljit_s32 max_elem_size = sizeof(sljit_sw) == 8 ? 3 : 2;
+	sljit_u8 supported[6];
+	sljit_u8 data[63 + 512];
+	sljit_u8 expected[64];
+	sljit_u8* buf;
+	sljit_uw resw[2];
+	const sljit_uw value = (sljit_uw)-1 / 0xff * 0x5a + 0x1234;
+#if (defined SLJIT_CONFIG_RISCV && SLJIT_CONFIG_RISCV) && defined(__riscv_vector)
+	sljit_uw vlenb;
+#endif
+
+	if (verbose)
+		printf("Run test_simd13\n");
+
+	SIMD_RUN_START
+
+	buf = (sljit_u8*)(((sljit_sw)data + (sljit_sw)63) & ~(sljit_sw)63);
+
+	for (reg_size = 3; reg_size <= 6; reg_size++) {
+		length = 1 << reg_size;
+
+#if (defined SLJIT_CONFIG_RISCV && SLJIT_CONFIG_RISCV) && defined(__riscv_vector)
+		/* Unsupported sizes are skipped below, so check that
+		   all sizes provided by the CPU are reported.
+		   TODO: this shouldn't be here and needs some generic framework  */
+		__asm__ __volatile__ ("csrr %0, 0xc22" : "=r" (vlenb));
+
+		compiler = sljit_create_compiler(NULL);
+		FAILED(!compiler, "cannot create compiler\n");
+		sljit_emit_enter(compiler, options, SLJIT_ARGS0V(), 1 | SLJIT_ENTER_VECTOR(4), 0, 0);
+		i = sljit_emit_simd_mov(compiler, SLJIT_SIMD_TEST | (reg_size << 12), SLJIT_VR0, SLJIT_VR2, 0) != SLJIT_ERR_UNSUPPORTED;
+		sljit_free_compiler(compiler);
+		FAILED(i != (vlenb >= (sljit_uw)length), "test_simd13 case 1 failed\n");
+#endif
+
+		for (elem_size = 0; elem_size <= max_elem_size && elem_size < reg_size; elem_size++) {
+			type = (reg_size << 12) | (elem_size << 18);
+			lanes = 1 << (reg_size - elem_size);
+
+			for (lane = 0; lane < lanes; lane++) {
+				offs = lane << elem_size;
+
+				memset(buf, 0xaa, 512);
+				for (i = 0; i < 64; i++)
+					buf[i] = (sljit_u8)(i * 7 + 3);
+				simd_put_elem(buf + 64, elem_size, value);
+				resw[0] = 0;
+
+				compiler = sljit_create_compiler(NULL);
+				FAILED(!compiler, "cannot create compiler\n");
+
+				/* To support SLJIT_SIMD_REGS_ARE_PAIRS (e.g. armv7) only even VRs are used. */
+				sljit_emit_enter(compiler, options, SLJIT_ARGS3V(P, P, W), 4 | SLJIT_ENTER_VECTOR(4), 3, 0);
+
+				if (sljit_emit_simd_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 0) == SLJIT_ERR_UNSUPPORTED) {
+					sljit_free_compiler(compiler);
+					break;
+				}
+
+				supported[0] = sljit_emit_simd_lane_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, lane, SLJIT_R0, 0) != SLJIT_ERR_UNSUPPORTED;
+				if (supported[0])
+					sljit_emit_op1(compiler, SLJIT_MOV, SLJIT_MEM1(SLJIT_S1), 0, SLJIT_R0, 0);
+
+				/* buf[128] */
+				supported[1] = sljit_emit_simd_lane_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, lane, SLJIT_MEM1(SLJIT_S0), 128) != SLJIT_ERR_UNSUPPORTED;
+
+				/* buf[192] */
+				supported[2] = sljit_emit_simd_lane_replicate(compiler, type, SLJIT_VR2, SLJIT_VR0, lane) != SLJIT_ERR_UNSUPPORTED;
+				sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR2, SLJIT_MEM1(SLJIT_S0), 192);
+
+				/* buf[256] */
+				supported[3] = sljit_emit_simd_lane_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR0, lane, SLJIT_S2, 0) != SLJIT_ERR_UNSUPPORTED;
+				sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 256);
+
+				/* buf[320] */
+				sljit_emit_simd_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 0);
+				supported[4] = sljit_emit_simd_lane_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR0, lane, SLJIT_MEM1(SLJIT_S0), 64) != SLJIT_ERR_UNSUPPORTED;
+				sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 320);
+
+				/* buf[384] */
+				supported[5] = sljit_emit_simd_lane_mov(compiler, SLJIT_SIMD_LOAD | SLJIT_SIMD_LANE_ZERO | type, SLJIT_VR0, lane, SLJIT_S2, 0) != SLJIT_ERR_UNSUPPORTED;
+				sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 384);
+
+				sljit_emit_return_void(compiler);
+
+				code.code = sljit_generate_code(compiler, 0, NULL);
+				CHECK(compiler);
+				sljit_free_compiler(compiler);
+
+				code.func3((sljit_sw)buf, (sljit_sw)resw, (sljit_sw)value);
+				sljit_free_code(code.code, NULL);
+
+				FAILED(supported[0] && resw[0] != simd_get_elem(buf + offs, elem_size), "test_simd13 case 2 failed\n");
+				FAILED(supported[1] && memcmp(buf + 128, buf + offs, (size_t)1 << elem_size) != 0, "test_simd13 case 3 failed\n");
+				FAILED(supported[1] && buf[128 + (1 << elem_size)] != 0xaa, "test_simd13 case 4 failed\n");
+
+				for (i = 0; i < length; i += 1 << elem_size)
+					memcpy(expected + i, buf + offs, (size_t)1 << elem_size);
+				FAILED(supported[2] && memcmp(buf + 192, expected, (size_t)length) != 0, "test_simd13 case 5 failed\n");
+
+				memcpy(expected, buf, (size_t)length);
+				simd_put_elem(expected + offs, elem_size, value);
+				FAILED(supported[3] && memcmp(buf + 256, expected, (size_t)length) != 0, "test_simd13 case 6 failed\n");
+				FAILED(supported[4] && memcmp(buf + 320, expected, (size_t)length) != 0, "test_simd13 case 7 failed\n");
+
+				memset(expected, 0, (size_t)length);
+				simd_put_elem(expected + offs, elem_size, value);
+				FAILED(supported[5] && memcmp(buf + 384, expected, (size_t)length) != 0, "test_simd13 case 8 failed\n");
+			}
+		}
+	}
+
+	SIMD_RUN_END
+
+	successful_tests++;
+}
+
+/* TODO: this test should be most likely spread around */
+static void test_simd14(void)
+{
+	/* Test sign, extend, replicate and shuffle with all supported register sizes. */
+	executable_code code;
+	struct sljit_compiler* compiler;
+	sljit_s32 options = 0;
+	sljit_s32 reg_size, elem_size, elem2_size, is_float, start, length, lanes, type, src_type, dst_type, i;
+	sljit_s32 max_elem_size = sizeof(sljit_sw) == 8 ? 3 : 2;
+	sljit_u8 supported[4];
+	sljit_u8 data[63 + 512];
+	sljit_u8 expected[64];
+	sljit_u8* buf;
+	sljit_uw resw[2];
+	sljit_uw sign;
+	const sljit_uw value = (sljit_uw)-1 / 0xff * 0x5a + 0x1234;
+
+	if (verbose)
+		printf("Run test_simd14\n");
+
+	SIMD_RUN_START
+
+	buf = (sljit_u8*)(((sljit_sw)data + (sljit_sw)63) & ~(sljit_sw)63);
+
+	for (reg_size = 3; reg_size <= 6; reg_size++) {
+		length = 1 << reg_size;
+
+		for (elem_size = 0; elem_size <= 3 && elem_size < reg_size; elem_size++) {
+			type = (reg_size << 12) | (elem_size << 18);
+			lanes = 1 << (reg_size - elem_size);
+
+			memset(buf, 0xaa, 512);
+			resw[0] = 0;
+			resw[1] = 0;
+
+			if (lanes <= 32) {
+				sign = 0x96c3a5e9 & (((sljit_uw)2 << (lanes - 1)) - 1);
+				init_simd_sign(buf, length, 1 << elem_size, 0x96c3a5e9);
+			} else {
+				/* Only supported when the result fits into a word. */
+				sign = (((sljit_uw)0xb1e42d87 << 16) << 16) | 0x96c3a5e9;
+				init_simd_sign(buf, 32, 1, 0x96c3a5e9);
+				init_simd_sign(buf + 32, 32, 1, 0xb1e42d87);
+			}
+
+			/* Reversed byte order. */
+			for (i = 0; i < length; i++) {
+				buf[64 + i] = (sljit_u8)(i * 7 + 3);
+				buf[128 + i] = (sljit_u8)(length - 1 - i);
+			}
+
+			compiler = sljit_create_compiler(NULL);
+			FAILED(!compiler, "cannot create compiler\n");
+
+			/* To support SLJIT_SIMD_REGS_ARE_PAIRS (e.g. armv7) only even VRs are used. */
+			sljit_emit_enter(compiler, options, SLJIT_ARGS3V(P, P, W), 4 | SLJIT_ENTER_VECTOR(6), 3, 0);
+
+			if (sljit_emit_simd_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 0) == SLJIT_ERR_UNSUPPORTED) {
+				sljit_free_compiler(compiler);
+				break;
+			}
+
+			supported[0] = sljit_emit_simd_sign(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, SLJIT_R0, 0) != SLJIT_ERR_UNSUPPORTED;
+			if (supported[0])
+				sljit_emit_op1(compiler, SLJIT_MOV, SLJIT_MEM1(SLJIT_S1), 0, SLJIT_R0, 0);
+			sljit_emit_simd_sign(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S1), sizeof(sljit_uw));
+
+			/* buf[192] */
+			supported[1] = 0;
+			if (elem_size <= max_elem_size)
+				supported[1] = sljit_emit_simd_replicate(compiler, type, SLJIT_VR0, SLJIT_S2, 0) != SLJIT_ERR_UNSUPPORTED;
+			sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 192);
+
+			/* buf[256] */
+			sljit_emit_simd_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 64);
+			sljit_emit_simd_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR2, SLJIT_MEM1(SLJIT_S0), 128);
+			supported[2] = 0;
+			if (elem_size == 0)
+				supported[2] = sljit_emit_simd_op2(compiler, SLJIT_SIMD_OP2_SHUFFLE | type, SLJIT_VR4, SLJIT_VR0, SLJIT_VR2, 0) != SLJIT_ERR_UNSUPPORTED;
+			if (supported[2])
+				sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR4, SLJIT_MEM1(SLJIT_S0), 256);
+
+			sljit_emit_return_void(compiler);
+
+			code.code = sljit_generate_code(compiler, 0, NULL);
+			CHECK(compiler);
+			sljit_free_compiler(compiler);
+
+			code.func3((sljit_sw)buf, (sljit_sw)resw, (sljit_sw)value);
+			sljit_free_code(code.code, NULL);
+
+			FAILED(supported[0] && (resw[0] != sign || resw[1] != sign), "test_simd14 case 1 failed\n");
+
+			if (supported[1]) {
+				for (i = 0; i < length; i += 1 << elem_size)
+					simd_put_elem(expected + i, elem_size, value);
+				FAILED(memcmp(buf + 192, expected, (size_t)length) != 0, "test_simd14 case 2 failed\n");
+			}
+
+			for (i = 0; i < length; i++)
+				expected[i] = buf[64 + length - 1 - i];
+			FAILED(supported[2] && memcmp(buf + 256, expected, (size_t)length) != 0, "test_simd14 case 3 failed\n");
+
+			for (elem2_size = elem_size + 1; elem2_size <= 3 && elem2_size < reg_size; elem2_size++) {
+				is_float = 0;
+
+				do {
+					/* These start values are expected by the check functions. */
+					start = is_float ? 1000 : -(length >> (elem2_size + 1));
+					src_type = (reg_size << 12) | (elem_size << 18) | (is_float ? SLJIT_SIMD_FLOAT : 0);
+					dst_type = (reg_size << 12) | (elem2_size << 18) | (is_float ? SLJIT_SIMD_FLOAT : 0);
+					type = src_type | (elem2_size << 24);
+
+					memset(buf, 0xaa, 512);
+					init_simd_extend(buf, length >> (elem2_size - elem_size), 1 << elem_size, is_float, start);
+
+					compiler = sljit_create_compiler(NULL);
+					FAILED(!compiler, "cannot create compiler\n");
+
+					sljit_emit_enter(compiler, options, SLJIT_ARGS1V(P), 1 | SLJIT_ENTER_VECTOR(4), 1, 0);
+
+					/* buf[64] */
+					supported[0] = sljit_emit_simd_extend(compiler, type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 0) != SLJIT_ERR_UNSUPPORTED;
+					sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | dst_type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 64);
+
+					/* buf[128] */
+					supported[1] = 0;
+					if (!is_float)
+						supported[1] = sljit_emit_simd_extend(compiler, type | SLJIT_SIMD_EXTEND_SIGNED, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 0) != SLJIT_ERR_UNSUPPORTED;
+					sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | dst_type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 128);
+
+					/* buf[192] */
+					sljit_emit_simd_mov(compiler, SLJIT_SIMD_LOAD | src_type, SLJIT_VR2, SLJIT_MEM1(SLJIT_S0), 0);
+					supported[2] = sljit_emit_simd_extend(compiler, type, SLJIT_VR0, SLJIT_VR2, 0) != SLJIT_ERR_UNSUPPORTED;
+					sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | dst_type, SLJIT_VR0, SLJIT_MEM1(SLJIT_S0), 192);
+
+					/* buf[256] */
+					supported[3] = sljit_emit_simd_extend(compiler, type, SLJIT_VR2, SLJIT_VR2, 0) != SLJIT_ERR_UNSUPPORTED;
+					sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | dst_type, SLJIT_VR2, SLJIT_MEM1(SLJIT_S0), 256);
+
+					sljit_emit_return_void(compiler);
+
+					code.code = sljit_generate_code(compiler, 0, NULL);
+					CHECK(compiler);
+					sljit_free_compiler(compiler);
+
+					code.func1((sljit_sw)buf);
+					sljit_free_code(code.code, NULL);
+
+					for (i = 0; i < 4; i++) {
+						if (!supported[i])
+							continue;
+
+						if (is_float || i == 1) {
+							FAILED(!check_simd_extend_signed(buf + 64 + i * 64, length, 1 << elem2_size, is_float), "test_simd14 case 4 failed\n");
+						} else {
+							FAILED(!check_simd_extend_unsigned(buf + 64 + i * 64, length, 1 << elem2_size, (sljit_u32)0xffffffff >> (32 - (8 << elem_size))), "test_simd14 case 5 failed\n");
+						}
+					}
+
+					is_float++;
+				} while (is_float == 1 && elem_size == 2);
+			}
+		}
+	}
+
+	SIMD_RUN_END
+
+	successful_tests++;
+}
+
 #undef SIMD_RUN_START
 #undef SIMD_RUN_END

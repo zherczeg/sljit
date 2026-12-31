@@ -399,6 +399,7 @@ static const sljit_u8 vreg_map[SLJIT_NUMBER_OF_VECTOR_REGISTERS + 3] = {
 #define VSLIDEUP_VI	(F7(0x1d) | OPIVI)
 #define VRGATHER_VI	(F7(0x19) | OPIVI)
 #define VRGATHER_VV	(F7(0x19) | OPIVV)
+#define VRGATHER_VX	(F7(0x19) | OPIVX)
 #define VXOR_VV		(F7(0x17) | OPIVV)
 #define VZEXT_VF2	(F7(0x25) | (0x6 << 15) | OPMVV)
 #define VZEXT_VF4	(F7(0x25) | (0x4 << 15) | OPMVV)
@@ -4238,7 +4239,7 @@ static void init_compiler(void)
 		return;
 
 	vector_length_log2 = 3;
-	if (vector_length_log2 < 6 && vector_length > (1 << vector_length_log2))
+	while (vector_length_log2 < 6 && vector_length > (1 << vector_length_log2))
 		vector_length_log2++;
 	sljit_max_vector_length = vector_length_log2;
 }
@@ -4258,27 +4259,37 @@ static void init_compiler(void)
     011 : 8
 */
 
-static SLJIT_INLINE sljit_s32 sljit_emit_vsetivli(struct sljit_compiler *compiler, sljit_s32 type, sljit_ins vlmul)
+static SLJIT_INLINE sljit_s32 sljit_emit_vset_avl(struct sljit_compiler *compiler, sljit_s32 avl, sljit_s32 elem_size, sljit_ins vlmul)
 {
-	sljit_ins elem_size = (sljit_ins)SLJIT_SIMD_GET_ELEM_SIZE(type);
-	sljit_ins avl = (sljit_ins)1 << (SLJIT_SIMD_GET_REG_SIZE(type) - elem_size);
+	sljit_ins vtype = ((sljit_ins)elem_size << 23) | (vlmul << 20);
 
-	if (avl < 31)
-		return push_inst(compiler, VSETIVLI | RD(TMP_REG1) | (elem_size << 23) | (vlmul << 20) | (avl << 15));
+	if (avl <= 31)
+		return push_inst(compiler, VSETIVLI | RD(TMP_REG1) | vtype | ((sljit_ins)avl << 15));
 
 	FAIL_IF(push_inst(compiler, ADDI | RD(TMP_REG1) | RS1(TMP_ZERO) | IMM_I(avl)));
-	return push_inst(compiler, VSETVLI | RD(TMP_REG1) | (elem_size << 23) | (vlmul << 20) | RS1(TMP_REG1));
+	return push_inst(compiler, VSETVLI | RD(TMP_REG1) | vtype | RS1(TMP_REG1));
+}
+
+static SLJIT_INLINE sljit_s32 sljit_emit_vsetivli(struct sljit_compiler *compiler, sljit_s32 type, sljit_ins vlmul)
+{
+	sljit_s32 elem_size = SLJIT_SIMD_GET_ELEM_SIZE(type);
+
+	return sljit_emit_vset_avl(compiler, 1 << (SLJIT_SIMD_GET_REG_SIZE(type) - elem_size), elem_size, vlmul);
 }
 
 static SLJIT_INLINE sljit_s32 sljit_emit_vsetivli_size(struct sljit_compiler *compiler, sljit_s32 reg_size, sljit_s32 elem_size)
 {
-	sljit_ins avl = (sljit_ins)1 << (reg_size - elem_size);
+	return sljit_emit_vset_avl(compiler, 1 << (reg_size - elem_size), elem_size, 0);
+}
 
-	if (avl < 31)
-		return push_inst(compiler, VSETIVLI | RD(TMP_REG1) | ((sljit_ins)elem_size << 23) | (avl << 15));
+static SLJIT_INLINE sljit_s32 sljit_emit_vlane(struct sljit_compiler *compiler, sljit_ins ins_vi, sljit_ins ins_vx, sljit_ins ops,
+	sljit_s32 lane_index)
+{
+	if (lane_index <= 31)
+		return push_inst(compiler, ins_vi | ops | ((sljit_ins)lane_index << 15));
 
-	FAIL_IF(push_inst(compiler, ADDI | RD(TMP_REG1) | RS1(TMP_ZERO) | IMM_I(avl)));
-	return push_inst(compiler, VSETVLI | RD(TMP_REG1) | ((sljit_ins)elem_size << 23) | RS1(TMP_REG1));
+	FAIL_IF(push_inst(compiler, ADDI | RD(TMP_REG1) | RS1(TMP_ZERO) | IMM_I(lane_index)));
+	return push_inst(compiler, ins_vx | ops | RS1(TMP_REG1));
 }
 
 static sljit_s32 sljit_emit_vmem(struct sljit_compiler *compiler, sljit_ins ins, sljit_s32 elem_size, sljit_s32 mem, sljit_sw memw)
@@ -4477,10 +4488,10 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_lane_mov(struct sljit_compile
 		return SLJIT_SUCCESS;
 
 	if (type & SLJIT_SIMD_STORE) {
-		FAIL_IF(push_inst(compiler, VSETIVLI | RD(TMP_REG1) | ((sljit_ins)elem_size << 23) | (1 << 15)));
+		FAIL_IF(sljit_emit_vset_avl(compiler, 1, elem_size, 0));
 
 		if (lane_index > 0) {
-			FAIL_IF(push_inst(compiler, VSLIDEDOWN_VI | VRD(TMP_VREG1) | ((sljit_ins)lane_index << 15) | VRS2(vreg)));
+			FAIL_IF(sljit_emit_vlane(compiler, VSLIDEDOWN_VI, VSLIDEDOWN_VX, VRD(TMP_VREG1) | VRS2(vreg), lane_index));
 			vreg = TMP_VREG1;
 		}
 
@@ -4519,18 +4530,18 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_lane_mov(struct sljit_compile
 	}
 
 	if (srcdst & SLJIT_MEM) {
-		FAIL_IF(push_inst(compiler, VSETIVLI | RD(TMP_REG1) | ((sljit_ins)elem_size << 23) | (1 << 15)));
+		FAIL_IF(sljit_emit_vset_avl(compiler, 1, elem_size, 0));
 		FAIL_IF(sljit_emit_vmem(compiler, VL | VRD(lane_index > 0 ? TMP_VREG1 : vreg), elem_size, srcdst, srcdstw));
 
 		if (lane_index == 0)
 			return SLJIT_SUCCESS;
 
-		FAIL_IF(push_inst(compiler, VSETIVLI | RD(TMP_REG1) | ((sljit_ins)elem_size << 23) | ((sljit_ins)(lane_index + 1) << 15)));
-		return push_inst(compiler, VSLIDEUP_VI | VRD(vreg) | ((sljit_ins)lane_index << 15) | VRS2(TMP_VREG1));
+		FAIL_IF(sljit_emit_vset_avl(compiler, lane_index + 1, elem_size, 0));
+		return sljit_emit_vlane(compiler, VSLIDEUP_VI, VSLIDEUP_VX, VRD(vreg) | VRS2(TMP_VREG1), lane_index);
 	}
 
 	if (!(type & SLJIT_SIMD_LANE_ZERO) || lane_index > 0)
-		FAIL_IF(push_inst(compiler, VSETIVLI | RD(TMP_REG1) | ((sljit_ins)elem_size << 23) | ((sljit_ins)(lane_index + 1) << 15)));
+		FAIL_IF(sljit_emit_vset_avl(compiler, lane_index + 1, elem_size, 0));
 
 	if (type & SLJIT_SIMD_FLOAT) {
 		FAIL_IF(push_inst(compiler, VFMV_SF | VRD(lane_index > 0 ? TMP_VREG1 : vreg) | FRS1(srcdst)));
@@ -4538,7 +4549,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_lane_mov(struct sljit_compile
 		if (lane_index == 0)
 			return SLJIT_SUCCESS;
 
-		return push_inst(compiler, VSLIDEUP_VI | VRD(vreg) | ((sljit_ins)lane_index << 15) | VRS2(TMP_VREG1));
+		return sljit_emit_vlane(compiler, VSLIDEUP_VI, VSLIDEUP_VX, VRD(vreg) | VRS2(TMP_VREG1), lane_index);
 	}
 
 	if (srcdst == SLJIT_IMM) {
@@ -4552,7 +4563,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_lane_mov(struct sljit_compile
 	if (lane_index == 0)
 		return SLJIT_SUCCESS;
 
-	return push_inst(compiler, VSLIDEUP_VI | VRD(vreg) | ((sljit_ins)lane_index << 15) | VRS2(TMP_VREG1));
+	return sljit_emit_vlane(compiler, VSLIDEUP_VI, VSLIDEUP_VX, VRD(vreg) | VRS2(TMP_VREG1), lane_index);
 }
 
 SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_lane_replicate(struct sljit_compiler *compiler, sljit_s32 type,
@@ -4576,7 +4587,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_lane_replicate(struct sljit_c
 
 	FAIL_IF(sljit_emit_vsetivli(compiler, type, 0));
 
-	FAIL_IF(push_inst(compiler, VRGATHER_VI | VRD(vreg != src ? vreg : TMP_VREG1) | ((sljit_ins)src_lane_index << 15) | VRS2(src)));
+	FAIL_IF(sljit_emit_vlane(compiler, VRGATHER_VI, VRGATHER_VX, VRD(vreg != src ? vreg : TMP_VREG1) | VRS2(src), src_lane_index));
 	if (vreg == src)
 		return push_inst(compiler, VMV_VV | VRD(vreg) | VRS1(TMP_VREG1));
 	return SLJIT_SUCCESS;
@@ -4611,8 +4622,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_extend(struct sljit_compiler 
 		return SLJIT_SUCCESS;
 
 	if ((src & SLJIT_MEM) || vreg == src) {
-		ins = (sljit_ins)1 << (reg_size - elem2_size);
-		FAIL_IF(push_inst(compiler, VSETIVLI | RD(TMP_REG1) | ((sljit_ins)elem_size << 23) | (ins << 15)));
+		FAIL_IF(sljit_emit_vset_avl(compiler, 1 << (reg_size - elem2_size), elem_size, 0));
 
 		if (src & SLJIT_MEM)
 			FAIL_IF(sljit_emit_vmem(compiler, VL | VRD(TMP_VREG1), elem_size, src, srcw));
@@ -4627,8 +4637,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_extend(struct sljit_compiler 
 		return push_inst(compiler, VFWCVT_FFV | VRD(vreg) | VRS2(src));
 	}
 
-	ins = (sljit_ins)1 << (reg_size - elem2_size);
-	FAIL_IF(push_inst(compiler, VSETIVLI | RD(TMP_REG1) | ((sljit_ins)elem2_size << 23) | (ins << 15)));
+	FAIL_IF(sljit_emit_vsetivli_size(compiler, reg_size, elem2_size));
 
 	switch (elem2_size - elem_size) {
 	case 1:
@@ -4668,16 +4677,25 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_sign(struct sljit_compiler *c
 	if (((type & SLJIT_SIMD_FLOAT) && elem_size < 2) || elem_size > 3)
 		return SLJIT_ERR_UNSUPPORTED;
 
+	lanes = 1 << (reg_size - elem_size);
+
+	/* The result must fit into the destination. */
+#if (defined SLJIT_CONFIG_RISCV_32 && SLJIT_CONFIG_RISCV_32)
+	if (lanes > 32)
+		return SLJIT_ERR_UNSUPPORTED;
+#else /* !SLJIT_CONFIG_RISCV_32 */
+	if (lanes > 32 && (type & SLJIT_32))
+		return SLJIT_ERR_UNSUPPORTED;
+#endif /* SLJIT_CONFIG_RISCV_32 */
+
 	if (type & SLJIT_SIMD_TEST)
 		return SLJIT_SUCCESS;
-
-	lanes = 1 << (reg_size - elem_size);
 
 	FAIL_IF(sljit_emit_vsetivli(compiler, type, 0));
 	FAIL_IF(push_inst(compiler, VMSLE_VI | VRD(TMP_VREG1) | (0x1f << 15) | VRS2(vreg)));
 
 	if (lanes > (8 << elem_size))
-		FAIL_IF(sljit_emit_vsetivli_size(compiler, 2, 2));
+		FAIL_IF(sljit_emit_vset_avl(compiler, 1, lanes > 32 ? 3 : 2, 0));
 	FAIL_IF(push_inst(compiler, VMV_XS | RD(dst_r) | VRS2(TMP_VREG1)));
 
 	if (lanes <= 8)
