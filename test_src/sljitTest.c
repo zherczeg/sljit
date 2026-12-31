@@ -10759,10 +10759,12 @@ int sljit_test(int argc, char* argv[])
 		test_simd10();
 		test_simd11();
 		test_simd12();
+		test_simd13();
+		test_simd14();
 	} else {
 		if (verbose)
 			printf("no simd available, simd tests are skipped\n");
-		successful_tests += 12;
+		successful_tests += 14;
 	}
 
 	if (verbose)
@@ -10783,7 +10785,7 @@ int sljit_test(int argc, char* argv[])
 	sljit_free_unused_memory_exec();
 #endif /* SLJIT_EXECUTABLE_ALLOCATOR */
 
-#	define TEST_COUNT 139
+#	define TEST_COUNT 141
 
 	printf("SLJIT tests: ");
 	if (successful_tests == TEST_COUNT)

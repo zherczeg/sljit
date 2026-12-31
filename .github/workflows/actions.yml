@@ -59,6 +59,7 @@ jobs:
             qemu:
               target: riscv64-linux-user
               name: qemu-riscv64
+              vlens: 256 512 1024
           - name: riscv64
             toolchain:
               url: https://toolchains.bootlin.com/downloads/releases/toolchains/riscv64-lp64d/tarballs/riscv64-lp64d--glibc--stable-2024.05-1.tar.xz
@@ -77,6 +78,7 @@ jobs:
             qemu:
               target: riscv32-linux-user
               name: qemu-riscv32
+              vlens: 256 512 1024
           - name: riscv32
             toolchain:
               url: https://toolchains.bootlin.com/downloads/releases/toolchains/riscv32-ilp32d/tarballs/riscv32-ilp32d--glibc--stable-2024.05-1.tar.xz
@@ -139,6 +141,13 @@ jobs:
           if [ -n "$EXPECT" ]; then
             grep -qF "($EXPECT)" test.log
           fi
+      - name: Run tests with wider vector registers
+        if: ${{ matrix.arch.qemu.vlens }}
+        run: |
+          # The default VLEN is 128, which does not cover 256 and 512 bit vectors.
+          for vlen in ${{ matrix.arch.qemu.vlens }}; do
+            ./qemu-10.2.4/build/${{ matrix.arch.qemu.name }} -cpu max,vlen=$vlen ./bin/sljit_test -v
+          done
 
   build-test-on-alpha:
     name: Build and test on alpha (${{ matrix.cpu }})
