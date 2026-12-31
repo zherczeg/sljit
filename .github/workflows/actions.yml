@@ -197,3 +197,30 @@ jobs:
       - name: Run Tests
         run: |
           ./bin/sljit_test -v
+
+  build-test-on-windows:
+    name: Build and test on Windows (${{ matrix.arch.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - name: x86
+            platform: Win32
+            runner: windows-latest
+          - name: x64
+            platform: x64
+            runner: windows-latest
+          - name: arm64
+            platform: ARM64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.arch.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      # CMake uses MSVC by default
+      - name: Build
+        run: |
+          cmake -S . -B build -A ${{ matrix.arch.platform }}
+          cmake --build build --config Release
+      - name: Run tests
+        run: |
+          ./build/Release/sljit_test -v
