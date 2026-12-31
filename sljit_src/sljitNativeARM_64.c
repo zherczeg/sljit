@@ -362,7 +362,7 @@ static SLJIT_INLINE void generate_jump_or_mov_addr(struct sljit_jump *jump, slji
 		if (jump->flags & PATCH_COND) {
 			addr = (addr - (sljit_sw)SLJIT_ADD_EXEC_OFFSET(buf_ptr, executable_offset)) >> 2;
 			SLJIT_ASSERT(addr <= 0x3ffff && addr >= -0x40000);
-			buf_ptr[0] = (buf_ptr[0] & ~(sljit_ins)SWAP_INSTRUCTION(0xffffe0)) | (sljit_ins)SWAP_INSTRUCTION((addr & 0x7ffff) << 5);
+			buf_ptr[0] = (buf_ptr[0] & ~(sljit_ins)SWAP_INSTRUCTION(0xffffe0)) | (sljit_ins)SWAP_INSTRUCTION(((sljit_ins)addr & 0x7ffff) << 5);
 			return;
 		}
 
@@ -3511,7 +3511,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_simd_op2(struct sljit_compiler *co
 
 #if (defined SLJIT_BIG_ENDIAN && SLJIT_BIG_ENDIAN)
 	if (SLJIT_SIMD_GET_OPCODE(type) == SLJIT_SIMD_OP2_SHUFFLE) {
-		push_inst(compiler, MOVI | (ins & ((sljit_ins)1 << 30)) | (0xe << 12) | (((1 << (reg_size - elem_size)) - 1) << 5) | VD(TMP_FREG2));
+		push_inst(compiler, MOVI | (ins & (1u << 30)) | (0xe << 12) | (((1u << (reg_size - elem_size)) - 1) << 5) | VD(TMP_FREG2));
 		push_inst(compiler, EOR_v | (ins & ((sljit_ins)1 << 30)) | VD(TMP_FREG2) | VN(src2) | VM(TMP_FREG2));
 		src2 = TMP_FREG2;
 	}
