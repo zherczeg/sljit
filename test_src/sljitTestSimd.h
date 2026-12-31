@@ -1716,7 +1716,7 @@ static void test_simd6(void)
 	sljit_s32 i, type;
 	sljit_u8 supported[2];
 	sljit_u8* buf;
-	sljit_u8 data[63 + 1088];
+	sljit_u8 data[63 + 1152];
 	sljit_s32 vs0 = SLJIT_NUMBER_OF_SAVED_VECTOR_REGISTERS > 0 ? SLJIT_VS0 : SLJIT_VR5;
 
 	if (verbose)
@@ -1727,7 +1727,7 @@ static void test_simd6(void)
 	/* Buffer is 64 byte aligned. */
 	buf = (sljit_u8*)(((sljit_sw)data + (sljit_sw)63) & ~(sljit_sw)63);
 
-	for (i = 0; i < 1088; i++)
+	for (i = 0; i < 1152; i++)
 		buf[i] = 0xaa;
 
 	init_simd_extend(buf + 0, 16, 1, 0, -8);
@@ -1919,6 +1919,8 @@ static void test_simd6(void)
 	supported[1] = sljit_emit_simd_extend(compiler, type, SLJIT_VR4, SLJIT_VR1, 0) != SLJIT_ERR_UNSUPPORTED;
 	/* buf[832] */
 	sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR4, SLJIT_MEM1(SLJIT_S0), 832);
+	/* buf[1088] */
+	sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR1, SLJIT_MEM1(SLJIT_S0), 1088);
 
 	type = SLJIT_SIMD_REG_256 | SLJIT_SIMD_ELEM_8 | SLJIT_SIMD_EXTEND_32;
 	sljit_emit_simd_extend(compiler, type | SLJIT_SIMD_EXTEND_SIGNED, SLJIT_VR1, SLJIT_MEM1(SLJIT_S0), 128);
@@ -1958,6 +1960,11 @@ static void test_simd6(void)
 	sljit_emit_simd_extend(compiler, type, SLJIT_VR4, SLJIT_MEM0(), (sljit_sw)(buf + 96));
 	/* buf[1056] */
 	sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR4, SLJIT_MEM1(SLJIT_S0), 1056);
+
+	sljit_emit_simd_mov(compiler, SLJIT_SIMD_LOAD | type, SLJIT_VR2, SLJIT_MEM1(SLJIT_S0), 96);
+	sljit_emit_simd_extend(compiler, type, SLJIT_VR0, SLJIT_VR2, 0);
+	/* buf[1120] */
+	sljit_emit_simd_mov(compiler, SLJIT_SIMD_STORE | type, SLJIT_VR2, SLJIT_MEM1(SLJIT_S0), 1120);
 
 	sljit_emit_return_void(compiler);
 
@@ -2014,6 +2021,8 @@ static void test_simd6(void)
 		FAILED(!check_simd_extend_signed(buf + 992, 32, 8, 0), "test_simd6 case 39 failed\n");
 		FAILED(!check_simd_extend_signed(buf + 1024, 32, 8, 1), "test_simd6 case 40 failed\n");
 		FAILED(!check_simd_extend_signed(buf + 1056, 32, 8, 1), "test_simd6 case 41 failed\n");
+		FAILED(memcmp(buf + 1088, buf + 0, 32) != 0, "test_simd6 case 42 failed\n");
+		FAILED(memcmp(buf + 1120, buf + 96, 32) != 0, "test_simd6 case 43 failed\n");
 	}
 
 	SIMD_RUN_END
