@@ -72,8 +72,8 @@
 #include "sljitConfigPre.h"
 #endif /* SLJIT_HAVE_CONFIG_PRE */
 
-#include "sljitConfigCPU.h"
 #include "sljitConfig.h"
+#include "sljitConfigCPU.h"
 
 /* The following header file defines useful macros for fine tuning
 SLJIT based code generators. They are listed in the beginning

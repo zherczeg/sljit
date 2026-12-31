@@ -49,6 +49,10 @@
 /* #define SLJIT_CONFIG_ALPHA_64 1 */
 
 /* #define SLJIT_CONFIG_AUTO 1 */
+
+/* Autodetection sets SLJIT_CONFIG_UNSUPPORTED when the CPU is not supported.
+   No code generator is available in that case, only the functions in
+   sljitUtils.c, so applications should check for it before using sljit. */
 /* #define SLJIT_CONFIG_UNSUPPORTED 1 */
 
 /*****************/
