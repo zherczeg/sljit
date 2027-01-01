@@ -197,3 +197,53 @@ jobs:
       - name: Run Tests
         run: |
           ./bin/sljit_test -v
+
+  build-test-on-windows:
+    name: Build and test on Windows (${{ matrix.arch.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - name: x86
+            platform: Win32
+            runner: windows-latest
+          - name: x64
+            platform: x64
+            runner: windows-latest
+          - name: arm64
+            platform: ARM64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.arch.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -B build -A ${{ matrix.arch.platform }}
+          cmake --build build --config Release
+      - name: Run tests
+        run: |
+          ./build/Release/sljit_test -v
+
+  build-unsupported-with-msvc:
+    name: Build without a code generator with MSVC (${{ matrix.arch.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - name: x86
+            runner: windows-latest
+          - name: x64
+            runner: windows-latest
+          - name: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.arch.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('vswhere -latest -products * -property installationPath') do set "VSPATH=%%i"
+          call "%VSPATH%\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.arch.name }} || exit /b 1
+          set "FLAGS=/nologo /Wall /we4311 /we4312 /DSLJIT_CONFIG_UNSUPPORTED=1 /Isljit_src"
+          cl %FLAGS% /DSLJIT_DEBUG=0 /DSLJIT_VERBOSE=0 /Forelease.obj sljit_src\sljitLir.c || exit /b 1
+          cl %FLAGS% /DSLJIT_DEBUG=1 /DSLJIT_VERBOSE=1 /Fodebug.obj sljit_src\sljitLir.c || exit /b 1

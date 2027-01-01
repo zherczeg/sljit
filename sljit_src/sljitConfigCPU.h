@@ -49,6 +49,10 @@
 /* #define SLJIT_CONFIG_ALPHA_64 1 */
 
 /* #define SLJIT_CONFIG_AUTO 1 */
+
+/* Autodetection sets SLJIT_CONFIG_UNSUPPORTED when the CPU is not supported.
+   No code generator is available in that case, only the functions in
+   sljitUtils.c, so applications should check for it before using sljit. */
 /* #define SLJIT_CONFIG_UNSUPPORTED 1 */
 
 /*****************/
@@ -163,10 +167,6 @@
 #endif /* !_WIN32 */
 #endif /* SLJIT_CONFIG_AUTO */
 
-#if (defined SLJIT_CONFIG_UNSUPPORTED && SLJIT_CONFIG_UNSUPPORTED)
-#undef SLJIT_EXECUTABLE_ALLOCATOR
-#endif /* SLJIT_CONFIG_UNSUPPORTED */
-
 /******************************/
 /* CPU family type detection. */
 /******************************/
@@ -253,5 +253,25 @@
 #endif
 
 #endif /* !defined(SLJIT_BIG_ENDIAN) && !defined(SLJIT_LITTLE_ENDIAN) */
+
+#if (defined(SLJIT_CONFIG_ARM_32) && SLJIT_CONFIG_ARM_32) \
+	&& (defined(SLJIT_BIG_ENDIAN) && SLJIT_BIG_ENDIAN)
+
+#if (defined SLJIT_CONFIG_AUTO && SLJIT_CONFIG_AUTO)
+#undef SLJIT_CONFIG_ARM_V6
+#undef SLJIT_CONFIG_ARM_V7
+#undef SLJIT_CONFIG_ARM_THUMB2
+#undef SLJIT_CONFIG_ARM_32
+#undef SLJIT_CONFIG_ARM
+#define SLJIT_CONFIG_UNSUPPORTED 1
+#else
+#error "Big endian is not supported on 32-bit ARM"
+#endif
+
+#endif
+
+#if (defined SLJIT_CONFIG_UNSUPPORTED && SLJIT_CONFIG_UNSUPPORTED)
+#undef SLJIT_EXECUTABLE_ALLOCATOR
+#endif /* SLJIT_CONFIG_UNSUPPORTED */
 
 #endif /* SLJIT_CONFIG_CPU_H_ */
